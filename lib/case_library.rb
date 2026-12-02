@@ -5,6 +5,8 @@ require 'cgi'
 require 'time'
 require_relative 'board_relations'
 require_relative 'board_semantics'
+require_relative 'feature_extractor'
+require_relative 'threshold_learner'
 require_relative 'case_template'
 require_relative 'cabinet_type'
 require_relative 'cad_source'
@@ -611,6 +613,8 @@ module Sulinecad
           'topology' => topology,
           'column_signature' => column_signature,
           'template' => Sulinecad::CaseTemplate.build(normalized, breakpoints),
+          # L2 训练特征：线框横线相对外宽的跨度，供参数学习反推通宽判断阈值。
+          'features' => segments.is_a?(Array) ? Sulinecad::FeatureExtractor.extract(segments) : {},
           'origin' => origin,
           'boards' => boards,
           'relations' => relations,

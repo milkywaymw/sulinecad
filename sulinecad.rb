@@ -23,7 +23,7 @@ require_relative 'ui/settings_dialog'
 require_relative 'ui/board_relations_dialog'
 
 module Sulinecad
-  VERSION = '1.39.0'
+  VERSION = '1.40.0'
   MM_PER_INCH = 25.4
 
   def self.activate
@@ -261,6 +261,7 @@ module Sulinecad
       lib/settings.rb lib/debug_log.rb lib/cabinet_type.rb lib/loop_finder.rb lib/board_relations.rb
       lib/case_template.rb lib/cabinet_builder.rb lib/clipboard_reader.rb lib/placement_tool.rb
       lib/cad_paste.rb lib/inspector.rb lib/case_library.rb lib/correction_analyzer.rb
+      lib/feature_extractor.rb lib/threshold_learner.rb
       lib/correction_report.rb lib/auto_reload.rb
       ui/settings_dialog.rb ui/board_relations_dialog.rb ui/correction_report_dialog.rb
     ]

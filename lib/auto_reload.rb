@@ -12,7 +12,7 @@ module Sulinecad
 
     SOURCE_FILES = %w[
       lib/settings.rb lib/debug_log.rb lib/cabinet_type.rb lib/board_semantics.rb lib/loop_finder.rb
-      lib/board_relations.rb
+      lib/board_relations.rb lib/feature_extractor.rb lib/threshold_learner.rb
       lib/case_template.rb lib/cabinet_builder.rb lib/clipboard_reader.rb
       lib/placement_tool.rb lib/cad_paste.rb lib/inspector.rb lib/case_library.rb
       lib/correction_report.rb

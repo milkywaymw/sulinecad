@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'time'
+require_relative 'threshold_learner'
 
 module Sulinecad
   # 按用户人工纠正的理想对象构造柜体，按线框特征自动切换三种样式：
@@ -76,7 +77,7 @@ module Sulinecad
       # 顶横条常画在两侧板内边之间而非通宽外框，按内宽（约 80% 外宽）识别即可，
       # 不能要求 90% 通宽，否则顶横板与开间薄板都不会生成。
       top_strip = faces.select do |face|
-        span_x(face) >= outer_width * 0.8 && max_y(face) >= outer_y1 - tol
+        span_x(face) >= outer_width * Sulinecad::ThresholdLearner.get('wide_ratio') && max_y(face) >= outer_y1 - tol
       end.max_by { |face| min_y(face) }
       top_bottom = top_strip ? min_y(top_strip) : outer_y1
 
@@ -96,7 +97,7 @@ module Sulinecad
       # 通宽横线用于给“缺侧边线的一侧”分段；局部双横线（间距约板厚、非通宽）生成横板，
       # 并让它覆盖的开间不再生成竖向格子薄板。
       full_width_splits = horizontal_lines.select do |line|
-        line[:x1] - line[:x0] >= outer_width * 0.8 && line[:y] < top_bottom - tol
+        line[:x1] - line[:x0] >= outer_width * Sulinecad::ThresholdLearner.get('wide_ratio') && line[:y] < top_bottom - tol
       end.map { |line| line[:y] }.uniq
 
       local_strips = []
@@ -109,10 +110,10 @@ module Sulinecad
         lower[:lines].each do |a|
           upper[:lines].each do |b|
             # 有一侧是通宽横线时，该处已由通宽中间横板处理，不再算局部横板。
-            next if a[:x1] - a[:x0] >= outer_width * 0.9 || b[:x1] - b[:x0] >= outer_width * 0.9
+            next if a[:x1] - a[:x0] >= outer_width * Sulinecad::ThresholdLearner.get('full_ratio') || b[:x1] - b[:x0] >= outer_width * Sulinecad::ThresholdLearner.get('full_ratio')
             x0 = [a[:x0], b[:x0]].max
             x1 = [a[:x1], b[:x1]].min
-            next unless x1 - x0 > thickness_in && x1 - x0 < outer_width * 0.9
+            next unless x1 - x0 > thickness_in && x1 - x0 < outer_width * Sulinecad::ThresholdLearner.get('full_ratio')
             local_strips << { x0: x0, x1: x1, y0: lower[:y], y1: upper[:y] }
           end
         end
@@ -147,13 +148,13 @@ module Sulinecad
           x0: group.map { |face| min_x(face) }.min,
           x1: group.map { |face| max_x(face) }.max
         }
-      end.select { |strip| strip[:x1] - strip[:x0] >= outer_width * 0.9 }
+      end.select { |strip| strip[:x1] - strip[:x0] >= outer_width * Sulinecad::ThresholdLearner.get('full_ratio') }
           .sort_by { |strip| strip[:y0] }
 
       bays = faces.select do |face|
         span_x(face) > thickness_in * 2 && span_y(face) > thickness_in * 2 &&
           !left_strips.include?(face) && !right_strips.include?(face) &&
-          span_x(face) < outer_width * 0.9
+          span_x(face) < outer_width * Sulinecad::ThresholdLearner.get('full_ratio')
       end.sort_by { |face| [min_y(face), min_x(face)] }
 
       # 无内部竖向分隔的单开间：内部横线即为底板位置，前侧补见光板。
@@ -608,7 +609,7 @@ module Sulinecad
           next unless line_group
           line = line_group[:lines].first
           width = line[:x1] - line[:x0]
-          next unless width > thickness_in && width < outer_width * 0.9
+          next unless width > thickness_in && width < outer_width * Sulinecad::ThresholdLearner.get('full_ratio')
           next if strip_lines.any? { |y| (y - top).abs <= tol }
           above = open_bays.any? do |face|
             (min_y(face) - top).abs <= tol &&
@@ -650,7 +651,7 @@ module Sulinecad
             group[:y] < top_bottom - tol
         end.map { |group| group[:lines].first }.select do |line|
           width = line[:x1] - line[:x0]
-          width > thickness_in && width < outer_width * 0.9 &&
+          width > thickness_in && width < outer_width * Sulinecad::ThresholdLearner.get('full_ratio') &&
             strip_lines.none? { |y| (y - line[:y]).abs <= tol }
         end
         single_lines.each do |line|
@@ -780,7 +781,7 @@ module Sulinecad
         z1 = [a[:z1], b[:z1]].min
         next if z1 - z0 <= thickness_in * 2
         # 整个外框被重复画一遍时不算门。
-        next if x1 - x0 >= outer_width * 0.9 && z1 - z0 >= outer_height * 0.9
+        next if x1 - x0 >= outer_width * Sulinecad::ThresholdLearner.get('full_ratio') && z1 - z0 >= outer_height * 0.9
         # 上下边必须有横线跨过矩形宽度。
         edge = lambda do |y|
           horizontals.any? do |h|
