@@ -626,9 +626,16 @@ module Sulinecad
               max_x(face) >= min_x(door_face) - tol
           end
           next unless above
-          add_box(entities, min_x(door_face), max_x(door_face),
-                  thickness_in, depth_in - thickness_in,
-                  top - thickness_in, top, '')
+          # 纠正：这根单线是门板分界，上方开间应补前层门板，而不是后层承托板。
+          # （A_Ccff9a4d1.dwg：原后层承托板 50,18,632→前层门板 50,0,650）
+          open_bays.select do |face|
+            (min_y(face) - top).abs <= tol &&
+              min_x(face) <= max_x(door_face) + tol &&
+              max_x(face) >= min_x(door_face) - tol
+          end.each do |face|
+            add_box(entities, min_x(face), max_x(face), outer_y0, thickness_in,
+                    min_y(face), [max_y(face), top_bottom].min, '', thin_material)
+          end
         end
       else
         # 组件#2 样式：侧板与底板缩进在前面薄板之后，侧板通到柜体背面。
