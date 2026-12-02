@@ -20,6 +20,10 @@ module Sulinecad
   module CorrectionReport
     MM_PER_INCH = 25.4
     SCHEMA_VERSION = 1
+    # 同名板件做几何配对时的最大中心距（mm）。超过就认为「不是同一块板」，
+    # 报 missing/extra 而不是硬配成 changed：纠正件里多出一块与已有板完全相同的
+    # 板（复制残留）时，否则会去抢远端同名板，把真实差异全搅乱（A_C8a4fcb18）。
+    MATCH_LIMIT_MM = 600.0
     CF_UNICODETEXT = 13
     GMEM_MOVEABLE = 0x0002
 
@@ -259,9 +263,14 @@ module Sulinecad
       end
 
       # 生成一个临时柜体，取完板件清单后立刻删掉，不污染用户模型。
+      # 深度用「上次确认的深度」而不是设置里的 depth_mm：柜体是按上次深度生成的，
+      # 设置项后来被改小时，用 depth_mm 会把整柜算成 200mm 深度差（A_C8a4fcb18 误判）。
       def regenerate_boards(source, settings)
         return nil unless defined?(Sulinecad::CabinetBuilder)
 
+        if settings['last_depth_mm'].to_f.positive?
+          settings = settings.merge('depth_mm' => settings['last_depth_mm'].to_f)
+        end
         definition = source.respond_to?(:definition) ? source.definition : source
         segments = []
         LoopFinder.collect_edges(definition.entities, nil, segments)
@@ -341,7 +350,13 @@ module Sulinecad
         # 而输出错误的 changed 而非 missing。
         candidates = boards.reject { |candidate| used[candidate.object_id] }
                            .select { |candidate| candidate['name'].to_s == board['name'].to_s }
-        candidates.min_by { |candidate| centroid_distance(candidate, board) }
+        nearest = candidates.min_by { |candidate| centroid_distance(candidate, board) }
+        return nil if nearest.nil?
+
+        # 中心距过大说明不是同一块板（板件被复制 / 被换位置），
+        # 硬配会把无关板写成 changed，还会把真正的同名板挤成 missing。
+        limit = MATCH_LIMIT_MM**2
+        centroid_distance(nearest, board) <= limit ? nearest : nil
       end
 
       def centroid_distance(a, b)

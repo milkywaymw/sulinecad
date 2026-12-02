@@ -473,6 +473,8 @@ module Sulinecad
         middle_y1 = left_width > thickness_in + tol ? depth_in - thickness_in : depth_in - thickness_in * 2
         horizontal_strips.each do |strip|
           # 横板落在门后时从前层之后开始，避免和门板叠在一起。
+          # 开放格里的横板仍伸到最前面（5 个回归用例的理想件都是 y0=0），
+          # A_C8a4fcb18 的 y0=18 属于该柜体的工艺选择，交给案例库，不改规则。
           strip_y0 = if door_rects.any? do |rect|
             strip[:y0] >= rect[:z0] - tol && strip[:y1] <= rect[:z1] + tol
           end
@@ -586,6 +588,9 @@ module Sulinecad
         door_bottoms = door_bays.map { |face| min_y(face) }
                                  .group_by { |value| (value / tol).round }
                                  .map { |_key, values| values.min }
+        # 立板去重跨所有门板行：同一面竖线可能被多行门板分别处理，
+        # 逐行重置会补出两块完全相同的见光板（A_C8a4fcb18 纠正）。
+        seen_walls = []
         door_bottoms.each do |y|
           next if y <= outer_y0 + thickness_in + tol || y >= top_bottom - tol
           row = door_bays.select { |face| (min_y(face) - y).abs <= tol }
@@ -637,7 +642,6 @@ module Sulinecad
         # 立板高度取相邻门板行的门板高度：从该行底板上沿到门板顶，
         # 这样短门上方的高开放格也能补到全高（16-49-25 纠正）。
         open_bays = bays.reject { |face| door_bays.any? { |door_face| door_face.equal?(face) } }
-        seen_walls = []
         open_bays.each do |open_face|
           [[min_x(open_face), :left], [max_x(open_face), :right]].each do |x, side|
             # 柜体侧板已经占住外框，不需要再补。
@@ -884,6 +888,17 @@ module Sulinecad
 
     def self.add_box(entities, x0, x1, y0, y1, z0, z1, name, material = nil)
       return nil if x1 <= x0 || y1 <= y0 || z1 <= z0
+      # 同一位置、同名板件只保留一块：不同分支重复计算时避免叠出重复板
+      # （A_C8a4fcb18 纠正：同一面竖线补了两块完全相同的见光板）。
+      duplicate = entities.grep(Sketchup::Group).find do |existing|
+        existing.name.to_s == name.to_s &&
+          same_box?(existing.bounds, x0, x1, y0, y1, z0, z1)
+      end
+      if duplicate
+        DebugLog.log("add_box: skip duplicate #{name} " \
+                     "#{[x0, x1, y0, y1, z0, z1].map { |v| (v * MM_PER_INCH).round(2) }.inspect}")
+        return duplicate
+      end
       group = entities.add_group
       points = [
         Geom::Point3d.new(x0, y0, z0),
@@ -908,6 +923,16 @@ module Sulinecad
         Sulinecad::GenerationTrace.board(name, bounds, source)
       end
       group
+    end
+
+    # 判断已有板件与待添加板件是否同一位置（0.05mm 容差）。
+    def self.same_box?(bounds, x0, x1, y0, y1, z0, z1)
+      limit = 0.05 / MM_PER_INCH
+      [[bounds.min.x, x0], [bounds.max.x, x1],
+       [bounds.min.y, y0], [bounds.max.y, y1],
+       [bounds.min.z, z0], [bounds.max.z, z1]].all? do |actual, wanted|
+        (actual - wanted).abs <= limit
+      end
     end
 
     # 优先复用模型里已有的同名材质；没有则新建，并为已知材质补上默认颜色。
