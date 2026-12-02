@@ -269,25 +269,65 @@ module Sulinecad
         end
       end
 
+      # 最近一次 find 的匹配过程：候选案例、命中方式、拒绝原因。
+      # 生成时把它并进 GenerationTrace，面板就能回答「案例为什么没命中」。
+      attr_reader :match_trace
+
+      MATCH_ATTEMPT_LIMIT = 40
+
+      def start_match_trace(segments, settings = nil)
+        @match_trace = {
+          'signature' => signature_from_segments(segments),
+          'settings' => settings.is_a?(Hash) ? {
+            'depth_mm' => settings['depth_mm'],
+            'board_thickness_mm' => settings['board_thickness_mm']
+          } : nil,
+          'attempts' => []
+        }
+      end
+
+      # 记录一次匹配判定；超出上限后不再追加，避免大案例库把属性撑爆。
+      def match_attempt(stage, case_data = nil, reason = nil, details = {})
+        return unless @match_trace
+        return if @match_trace['attempts'].length >= MATCH_ATTEMPT_LIMIT
+        @match_trace['attempts'] << {
+          'stage' => stage.to_s,
+          'case_id' => case_data.is_a?(Hash) ? case_data['id'] : nil,
+          'source_name' => case_data.is_a?(Hash) ? case_data['source_name'] : nil,
+          'reason' => reason.to_s,
+          'details' => details
+        }
+      end
+
       # 按线框线段查找已启用案例，未命中返回 nil。
       # settings 存在时检查保存时的板厚/深度快照，设置改变就不恢复旧参数，回退基础规则。
       # 先按精确签名命中（同尺寸、零风险）；未命中再按拓扑签名匹配同柜型，
       # 用新线框断点重算案例板件，实现改尺寸后继续复用。
       def find(segments, settings = nil, cabinet_type = nil)
+        start_match_trace(segments, settings)
         signature = signature_from_segments(segments)
-        return nil if signature.nil?
+        if signature.nil?
+          match_attempt('signature', nil, 'signature_empty')
+          return nil
+        end
+        @match_trace['cabinet_type'] = cabinet_type.to_s
         cases = load['cases'].select { |case_data| case_data['enabled'] }
+        match_attempt('library', nil, 'enabled_cases', 'count' => cases.length)
 
         # 柜类型优先：块名已经写明柜型时，只在同类案例里找，
         # 避免衣柜/书桌同构误命中。子类型没有案例时回退到基础类型
         # （衣柜-开放 -> 衣柜），同类都没有再回退到全库。
         type_candidates(cabinet_type).each do |candidate_type|
           same_type = cases.select { |case_data| case_type(case_data) == candidate_type }
-          next if same_type.empty?
+          if same_type.empty?
+            match_attempt('type', nil, 'no_case_for_type', 'type' => candidate_type.to_s)
+            next
+          end
           hit = find_in_cases(segments, settings, same_type, candidate_type, false)
           return hit if hit
         end
 
+        match_attempt('fallback', nil, 'global_library')
         find_in_cases(segments, settings, cases, nil, true)
       end
 
@@ -297,14 +337,26 @@ module Sulinecad
         signature = signature_from_segments(segments)
         exact = cases.find { |case_data| case_data['signature'] == signature }
         if exact
-          return exact if settings.nil? || settings_compatible?(exact, settings)
+          if settings.nil? || settings_compatible?(exact, settings)
+            match_attempt('exact', exact, 'hit', 'matched_by' => 'signature')
+            return exact
+          end
+          match_attempt('exact', exact, 'settings_mismatch',
+                        'snapshot' => exact['settings'],
+                        'current' => {
+                          'depth_mm' => settings['depth_mm'],
+                          'board_thickness_mm' => settings['board_thickness_mm']
+                        })
 
           # 签名完全相同、只是柜深设置变了：仍可复用，用模板 / 参数关系按当前深度重算，
           # 不要直接丢弃案例回退到规则（否则改一次深度就丢失人工纠正）。
           replay = depth_replay(exact, segments, settings)
           return replay if replay
+          match_attempt('depth_replay', exact, 'replay_failed')
           return nil
         end
+        match_attempt('exact', nil, 'no_exact_signature',
+                      'type' => cabinet_type.to_s, 'candidates' => cases.length)
 
         topology = topology_from_segments(segments)
         column_signature = column_signature_from_segments(segments)
@@ -312,31 +364,42 @@ module Sulinecad
           # 拓扑签名太粗，不同柜型可能同构（例如边框 18mm vs 50mm）。
           # 再用列模板签名（Z 结构 / 贯通横线 / 左右边框宽）卡一道，避免误命中。
           candidates = cases.select do |case_data|
-            topology_of(case_data) == topology &&
-              column_signature_of(case_data) == column_signature &&
-              (settings.nil? || thickness_compatible?(case_data, settings))
+            reasons = []
+            reasons << 'topology' unless topology_of(case_data) == topology
+            reasons << 'column_signature' unless column_signature_of(case_data) == column_signature
+            reasons << 'thickness' if settings && !thickness_compatible?(case_data, settings)
+            match_attempt('topology', case_data, reasons.join('+')) unless reasons.empty?
+            reasons.empty?
           end
           unless candidates.empty?
             candidate = candidates.max_by { |case_data| case_data['updated_at'].to_s }
+            match_attempt('topology', candidate, 'hit', 'matched_by' => 'topology')
             upgraded = candidate.dup
             upgraded['relations'] = parametric_relations_for(candidate)
             upgraded['matched_by'] = 'topology'
             DebugLog.log("case topology hit: id=#{candidate['id']} source=#{candidate['source_name']}")
             return upgraded
           end
+        else
+          match_attempt('topology', nil, 'topology_or_column_signature_unavailable')
         end
 
         # 已知柜类型时结构由类型决定：不再要求列签名完全一致，
         # 只要 Z 行结构与模板一致即可按模板展开（几何只提供尺寸和列数）。
         if cabinet_type && !cabinet_type.to_s.empty?
           by_type = cases.select do |case_data|
-            (settings.nil? || thickness_compatible?(case_data, settings)) &&
-              type_template_compatible?(case_data, segments)
+            reasons = []
+            reasons << 'thickness' if settings && !thickness_compatible?(case_data, settings)
+            reasons << 'type_template' unless type_template_compatible?(case_data, segments)
+            match_attempt('type', case_data, reasons.join('+')) unless reasons.empty?
+            reasons.empty?
           end
           unless by_type.empty?
             candidate = by_type.max_by { |case_data| case_data['updated_at'].to_s }
             template = template_for(candidate)
             if template
+              match_attempt('type', candidate, 'hit',
+                            'matched_by' => 'type', 'columns' => template['columns'])
               upgraded = candidate.dup
               upgraded['template'] = template
               upgraded['matched_by'] = 'type'
@@ -344,6 +407,7 @@ module Sulinecad
                            "columns=#{template['columns']} source=#{candidate['source_name']}")
               return upgraded
             end
+            match_attempt('type', candidate, 'template_missing')
           end
         end
 
@@ -409,22 +473,39 @@ module Sulinecad
       # 列数变化（如 3 门改 4 门）：按「固定框架 + 每列重复」模板匹配同柜型。
       def find_by_column_template(segments, settings)
         signature = column_signature_from_segments(segments)
-        return nil if signature.nil?
-        candidates = load['cases'].select do |case_data|
-          case_data['enabled'] &&
-            (settings.nil? || thickness_compatible?(case_data, settings)) &&
-            column_signature_of(case_data) == signature
+        if signature.nil?
+          match_attempt('column_template', nil, 'column_signature_unavailable')
+          return nil
         end
-        return nil if candidates.empty?
+        candidates = load['cases'].select do |case_data|
+          reasons = []
+          reasons << 'disabled' unless case_data['enabled']
+          reasons << 'thickness' if settings && !thickness_compatible?(case_data, settings)
+          reasons << 'column_signature' unless column_signature_of(case_data) == signature
+          match_attempt('column_template', case_data, reasons.join('+')) unless reasons.empty?
+          reasons.empty?
+        end
+        if candidates.empty?
+          match_attempt('column_template', nil, 'no_candidate')
+          return nil
+        end
         candidate = candidates.max_by { |case_data| case_data['updated_at'].to_s }
         template = template_for(candidate)
-        return nil if template.nil?
+        if template.nil?
+          match_attempt('column_template', candidate, 'template_missing')
+          return nil
+        end
         # 单列模板的「每列板」是通宽板（背板/层板/后挡板），不能套到多列图纸。
         if template['columns'].to_i == 1
           breakpoints = breakpoints_from_segments(segments)
-          return nil unless breakpoints &&
-                            Sulinecad::CaseTemplate.column_count(template, breakpoints) == 1
+          unless breakpoints &&
+                 Sulinecad::CaseTemplate.column_count(template, breakpoints) == 1
+            match_attempt('column_template', candidate, 'single_column_not_applicable')
+            return nil
+          end
         end
+        match_attempt('column_template', candidate, 'hit',
+                      'matched_by' => 'template', 'columns' => template['columns'])
         upgraded = candidate.dup
         upgraded['template'] = template
         upgraded['matched_by'] = 'template'
@@ -645,6 +726,8 @@ module Sulinecad
         breakpoints = breakpoints_from_segments(segments)
         template = template_for(case_data)
         if template && breakpoints
+          match_attempt('depth_replay', case_data, 'hit',
+                        'matched_by' => 'depth', 'by' => 'template')
           upgraded = case_data.dup
           upgraded['template'] = template
           upgraded['matched_by'] = 'depth'
@@ -654,7 +737,12 @@ module Sulinecad
         end
 
         relations = parametric_relations_for(case_data)
-        return nil unless relations && Sulinecad::BoardRelations.parametric?(relations)
+        unless relations && Sulinecad::BoardRelations.parametric?(relations)
+          match_attempt('depth_replay', case_data, 'no_template_or_relations')
+          return nil
+        end
+        match_attempt('depth_replay', case_data, 'hit',
+                      'matched_by' => 'depth', 'by' => 'relations')
 
         upgraded = case_data.dup
         upgraded['relations'] = relations

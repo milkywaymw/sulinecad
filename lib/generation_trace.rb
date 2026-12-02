@@ -25,7 +25,8 @@ module Sulinecad
           'generated_at' => Time.now.iso8601,
           'context' => stringify(context),
           'boards' => [],
-          'decisions' => []
+          'decisions' => [],
+          'rules' => []
         }
       end
 
@@ -51,6 +52,33 @@ module Sulinecad
           'values' => stringify(values),
           'boards' => Array(boards)
         }
+      end
+
+      # 已记录的板件数量，用来给一条规则圈定它生成的板件范围。
+      def board_count
+        active? ? @trace['boards'].length : 0
+      end
+
+      # 记录一条可解释的板件规则：一句话说明 + 实际判断值 + 引用的几何参照
+      # + 本次生成的板件（board_range 为 board 索引的 [first, last]）。
+      # 面板点中这些板时可以直接显示 text，而不是只给代码行号。
+      def rule(id, text, values: {}, refs: {}, board_range: nil)
+        return unless active?
+        entry = {
+          'rule' => id.to_s,
+          'text' => text.to_s,
+          'values' => stringify(values),
+          'refs' => stringify(refs)
+        }
+        if board_range
+          first, last = Array(board_range).map { |v| v.to_i }
+          if last >= first
+            entry['board_indices'] = (first..last).to_a
+            entry['boards'] = @trace['boards'][first..last].to_a.map { |board| board['name'] }
+          end
+        end
+        @trace['rules'] << entry
+        entry
       end
 
       def context_merge(hash)
@@ -105,7 +133,70 @@ module Sulinecad
         Array(trace['decisions']).each do |d|
           lines << "判定 #{d['rule']}: #{d['values'].inspect}"
         end
+        Array(trace['rules']).each do |r|
+          lines << "规则 #{r['rule']}: #{r['text']}"
+          lines << "  值=#{r['values'].inspect}"
+          lines << "  参照=#{r['refs'].inspect}"
+          lines << "  板=#{Array(r['boards']).inspect}" if r['boards']
+        end
+        if ctx['case_match'].is_a?(Hash)
+          lines << case_match_conclusion(ctx)
+          lines.concat(case_match_lines(ctx['case_match']))
+        end
         lines.join("\n")
+      end
+
+      # 案例匹配用到的原因中文名；未知原因原样显示。
+      REASON_TEXT = {
+        'hit' => '命中',
+        'enabled_cases' => '启用案例',
+        'signature_empty' => '线框签名为空',
+        'no_exact_signature' => '无精确签名',
+        'settings_mismatch' => '设置不一致',
+        'replay_failed' => '深度重算失败',
+        'topology' => '拓扑不同',
+        'column_signature' => '列结构不同',
+        'thickness' => '板厚不同',
+        'type_template' => '类型模板不兼容',
+        'template_missing' => '缺少模板',
+        'no_template_or_relations' => '无模板/参数关系',
+        'disabled' => '已停用',
+        'no_candidate' => '无候选',
+        'single_column_not_applicable' => '单列模板不适用',
+        'no_case_for_type' => '该柜型无案例',
+        'global_library' => '回退全库',
+        'topology_or_column_signature_unavailable' => '结构签名不可用',
+        'column_signature_unavailable' => '列签名为空'
+      }.freeze
+
+      def case_match_conclusion(context)
+        if context['method'] == 'case'
+          "结论：命中案例 #{context['case_id']}（#{context['matched_by'] || 'signature'}）"
+        else
+          '结论：未命中案例，已用基础规则'
+        end
+      end
+
+      def case_match_lines(match)
+        attempts = Array(match['attempts'])
+        return ['案例匹配：无记录'] if attempts.empty?
+        type = match['cabinet_type'].to_s
+        lines = ["案例匹配（柜型=#{type.empty? ? '-' : type}）："]
+        attempts.each do |attempt|
+          target = attempt['source_name'].to_s
+          target = "id=#{attempt['case_id']}" if target.empty? && attempt['case_id']
+          target = " #{target}" unless target.empty?
+          details = attempt['details']
+          detail_text = details.is_a?(Hash) && !details.empty? ? " #{details.inspect}" : ''
+          lines << "  #{attempt['stage']}#{target}: #{reason_text(attempt['reason'])}#{detail_text}"
+        end
+        lines
+      end
+
+      def reason_text(reason)
+        parts = reason.to_s.split('+')
+        return '未知' if parts.empty?
+        parts.map { |part| REASON_TEXT[part] || part }.join(' + ')
       end
 
       private

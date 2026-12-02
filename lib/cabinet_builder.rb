@@ -340,6 +340,7 @@ module Sulinecad
       end
 
       if has_side_strips
+        trace_start = Sulinecad::GenerationTrace.board_count
         left_segments.each do |z0, z1|
           if left_strips.empty?
             add_box(entities, outer_x0, left_edge, thickness_in, depth_in,
@@ -358,6 +359,29 @@ module Sulinecad
                     z0, z1, '左侧板')
           end
         end
+        if wide_left && split_sides && Sulinecad::GenerationTrace.active?
+          Sulinecad::GenerationTrace.rule(
+            'wide_border_split_side',
+            '左侧是宽边框，且侧板被横线分段，所以后层侧板止于顶横板下沿，前饰条仍通到柜顶。',
+            values: {
+              'side' => 'left',
+              'wide_left' => wide_left,
+              'split_sides' => split_sides,
+              'left_width_mm' => (left_width * MM_PER_INCH).round(2),
+              'board_thickness_mm' => settings['board_thickness_mm'].to_f
+            },
+            refs: {
+              'top_bottom_mm' => (top_bottom * MM_PER_INCH).round(2),
+              'side_segments_mm' => left_segments.map do |a, b|
+                [(a * MM_PER_INCH).round(2), (b * MM_PER_INCH).round(2)]
+              end,
+              'split_lines_mm' => full_width_splits.map { |y| (y * MM_PER_INCH).round(2) }
+            },
+            board_range: [trace_start, Sulinecad::GenerationTrace.board_count - 1]
+          )
+        end
+
+        trace_start = Sulinecad::GenerationTrace.board_count
         right_segments.each do |z0, z1|
           if right_strips.empty?
             add_box(entities, right_edge, outer_x1, thickness_in, depth_in,
@@ -372,6 +396,27 @@ module Sulinecad
             add_box(entities, right_edge, outer_x1, y0, depth_in,
                     z0, z1, '右侧板')
           end
+        end
+        if wide_right && split_sides && Sulinecad::GenerationTrace.active?
+          Sulinecad::GenerationTrace.rule(
+            'wide_border_split_side',
+            '右侧是宽边框，且侧板被横线分段，所以后层侧板止于顶横板下沿，前饰条仍通到柜顶。',
+            values: {
+              'side' => 'right',
+              'wide_right' => wide_right,
+              'split_sides' => split_sides,
+              'right_width_mm' => (right_width * MM_PER_INCH).round(2),
+              'board_thickness_mm' => settings['board_thickness_mm'].to_f
+            },
+            refs: {
+              'top_bottom_mm' => (top_bottom * MM_PER_INCH).round(2),
+              'side_segments_mm' => right_segments.map do |a, b|
+                [(a * MM_PER_INCH).round(2), (b * MM_PER_INCH).round(2)]
+              end,
+              'split_lines_mm' => full_width_splits.map { |y| (y * MM_PER_INCH).round(2) }
+            },
+            board_range: [trace_start, Sulinecad::GenerationTrace.board_count - 1]
+          )
         end
 
         # 侧边线起点高于柜底时，底部补一段贴外框的侧板，高度到侧边线下方一块板厚处。

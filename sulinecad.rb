@@ -24,7 +24,7 @@ require_relative 'ui/settings_dialog'
 require_relative 'ui/board_relations_dialog'
 
 module Sulinecad
-  VERSION = '1.40.9'
+  VERSION = '1.41.0'
   MM_PER_INCH = 25.4
 
   def self.activate
@@ -153,6 +153,11 @@ module Sulinecad
           'segments' => segments.length,
           'cabinet_type' => source[:cabinet_type].to_s
         )
+        # 案例匹配过程（候选、命中方式、拒绝原因）一起存进生成记录，
+        # 面板才能回答「为什么没命中案例、最后走了哪条路」。
+        if settings['use_cases'] && CaseLibrary.match_trace
+          Sulinecad::GenerationTrace.context_merge('case_match' => CaseLibrary.match_trace)
+        end
         Sulinecad::GenerationTrace.attach(instance)
         created << instance
       end
