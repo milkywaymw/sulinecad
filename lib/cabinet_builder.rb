@@ -289,7 +289,13 @@ module Sulinecad
         trim_x1 = top_x1
         add_box(entities, trim_x0, trim_x1, outer_y0, thickness_in,
                 top_bottom, outer_y1, '前饰条')
-        tx0 = wide_left ? (inset_left ? left_edge : left_edge - thickness_in) : top_x0
+        # 侧板被贯穿横线分段时，后层顶横板覆盖侧板厚度（从侧板外边起）；
+        # 未分段时仍按 inset 收进侧板内边（组件-20261202-225119 纠正）。
+        tx0 = if wide_left && split_sides
+                left_edge - thickness_in
+              else
+                wide_left ? (inset_left ? left_edge : left_edge - thickness_in) : top_x0
+              end
         tx1 = wide_right ? (inset_right ? right_edge : right_edge + thickness_in) : top_x1
         add_box(entities, tx0, tx1, thickness_in, depth_in,
                 top_bottom, top_bottom + thickness_in, '横向板')
@@ -314,8 +320,11 @@ module Sulinecad
           elsif wide_left
             add_box(entities, outer_x0, left_edge, outer_y0, thickness_in,
                     z0, z1, '前饰条')
+            # 宽边框拆出的前饰条保持通顶，后层结构板在被贯穿横线分段时
+            # 止于顶横板下沿，不伸进顶横板区域（组件-20261202-225119 纠正）。
+            struct_z1 = split_sides ? [z1, top_bottom].min : z1
             add_box(entities, left_edge - thickness_in, left_edge, thickness_in, depth_in,
-                    z0, z1, '左侧板')
+                    z0, struct_z1, '左侧板')
           else
             y0 = inset_short_side == :left ? thickness_in : outer_y0
             add_box(entities, outer_x0, left_edge, y0, depth_in,
