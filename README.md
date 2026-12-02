@@ -49,6 +49,24 @@ SketchUp 插件：把从 AutoCAD 复制粘贴进来的 2D 立面线框，自动�
 - 选中线框组件（或线条），菜单：**扩展程序 → Sulinecad → 闭合线框转柜体**。
 - 或什么都不选，直接执行：若剪贴板有 CAD 内容会自动粘贴并跟随鼠标放置。
 
+### 查看生成依据
+
+生成柜体时会同时记录一份「生成依据」（存在实例属性 `sulinecad/generation_trace` 里），不占模型体积：
+
+- **查看生成依据**：显示选中柜体用了案例还是基础规则、命中了哪个案例、各候选案例为什么被拒、每块板的坐标与代码来源。
+- **点选查看依据**：点柜体里的任意板件，红色高亮板件轮廓、蓝色高亮判定参照线，左上角面板显示一句话原因、实际判断值和来源代码；点柜体本体显示整体摘要。只读，`Esc` 退出。
+- **试算对比…**：选中源线框后改一个参数（`depth_mm` / `board_thickness_mm` / `wide_ratio` / `full_ratio`），按当前值和候选值各生成一次并叠加显示：绿=新增、红=消失、橙=移动、灰=未变。只读，固定走基础规则，不写模型。
+
+### 自学习（L2，实验）
+
+**扩展程序 → Sulinecad → L2 导入纠正报告…** 选一份纠正报告 JSON，把它和生成时的判定数值一起存进本机样本库（`sulinecad_corrections.json`），然后重新统计：
+
+- 样本：来源图名、生成方式、改动字段、当时的判定条件、改到的代码位置。
+- 规则候选：按「改动类型 + 变化字段」聚类，给出次数、置信度和涉及代码位置。
+- **L2 学习结果**：查看当前样本数与规则候选。
+
+样本库只在本机，不随仓库分发。样本太少时只统计不自动改规则，避免过拟合。
+
 ### 设置
 
 **扩展程序 → Sulinecad → 设置…**
@@ -94,8 +112,19 @@ lib/settings.rb           默认参数与持久化
 lib/clipboard_reader.rb   读取 AutoCAD 剪贴板 DWG
 lib/cad_paste.rb          导入、居中、放置流程
 lib/placement_tool.rb     鼠标放置工具
+lib/case_library.rb       案例库匹配（含拒绝原因记录）
+lib/case_template.rb      案例模板回放
+lib/generation_trace.rb   生成依据记录与规则解释
+lib/trace_inspector_tool.rb 点选查看依据工具
+lib/trial_compare.rb      试算对比：两次生成的结果比较
+lib/trial_compare_tool.rb 试算对比的只读叠加显示
+lib/threshold_learner.rb  阈值学习（可手动覆盖）
+lib/l2_trainer.rb         L2 样本导入与规则候选统计
+lib/correction_report.rb  纠正报告导出
+lib/correction_analyzer.rb 纠正差异分析
 lib/debug_log.rb          调试日志
 ui/settings_dialog.rb     设置面板
+ui/correction_report_dialog.rb 纠正报告面板
 test/test_plugin.rb       回归测试
 tools/                    离线分析 / 导入脚本（analyze_correction、import_corrections）
 docs/                     设计文档、修改机制、自学习方向

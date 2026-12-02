@@ -14,6 +14,7 @@ require_relative 'lib/generation_trace'
 require_relative 'lib/trace_inspector_tool'
 require_relative 'lib/trial_compare'
 require_relative 'lib/trial_compare_tool'
+require_relative 'lib/l2_trainer'
 require_relative 'lib/case_library'
 require_relative 'lib/correction_analyzer'
 require_relative 'lib/correction_report'
@@ -27,7 +28,7 @@ require_relative 'ui/settings_dialog'
 require_relative 'ui/board_relations_dialog'
 
 module Sulinecad
-  VERSION = '1.43.0'
+  VERSION = '1.44.0'
   MM_PER_INCH = 25.4
 
   def self.activate
@@ -284,6 +285,7 @@ module Sulinecad
       lib/cad_paste.rb lib/inspector.rb lib/case_library.rb lib/correction_analyzer.rb
       lib/feature_extractor.rb lib/threshold_learner.rb lib/generation_trace.rb
       lib/trace_inspector_tool.rb lib/trial_compare.rb lib/trial_compare_tool.rb
+      lib/l2_trainer.rb
       lib/correction_report.rb lib/auto_reload.rb
       ui/settings_dialog.rb ui/board_relations_dialog.rb ui/correction_report_dialog.rb
     ]
@@ -314,7 +316,21 @@ module Sulinecad
         $sulinecad_added_commands[:trial_compare] = true
         DebugLog.log('reload: added 试算对比 to existing menu')
       end
+      unless $sulinecad_added_commands[:l2_import]
+        $sulinecad_submenu.add_item(l2_import_command_obj)
+        $sulinecad_added_commands[:l2_import] = true
+        DebugLog.log('reload: added L2 导入纠正报告 to existing menu')
+      end
+      unless $sulinecad_added_commands[:l2_summary]
+        $sulinecad_submenu.add_item(l2_summary_command_obj)
+        $sulinecad_added_commands[:l2_summary] = true
+        DebugLog.log('reload: added L2 学习结果 to existing menu')
+      end
     end
+
+    # 测试用的临时覆盖不跨重载保留，避免上次实验的路径残留。
+    L2Trainer.path = nil if defined?(L2Trainer)
+    ThresholdLearner.clear_override if defined?(ThresholdLearner) && ThresholdLearner.respond_to?(:clear_override)
 
     message = "Sulinecad 已热重载 v#{VERSION}"
     Sketchup.set_status_text(message)
@@ -364,6 +380,26 @@ module Sulinecad
     cmd.menu_text = '试算对比...'
     cmd.status_bar_text = '选中源线框，比较改一个参数后新增/消失/移动的板件（只读）'
     cmd.tooltip = '试算对比（不保存模型）'
+    cmd.set_validation_proc { Sketchup.active_model ? MF_ENABLED : MF_DISABLED }
+    cmd
+  end
+
+  # 「L2 导入纠正报告」命令：选报告 JSON，导入样本库并重新学习。
+  def self.l2_import_command_obj
+    cmd = UI::Command.new('L2 导入纠正报告...') { L2Trainer.import_interactive }
+    cmd.menu_text = 'L2 导入纠正报告...'
+    cmd.status_bar_text = '选择纠正报告 JSON，导入 L2 样本库并重新学习'
+    cmd.tooltip = 'L2 导入纠正报告（样本库在本机）'
+    cmd.set_validation_proc { Sketchup.active_model ? MF_ENABLED : MF_DISABLED }
+    cmd
+  end
+
+  # 「L2 学习结果」命令：显示当前样本数和规则候选。
+  def self.l2_summary_command_obj
+    cmd = UI::Command.new('L2 学习结果') { UI.messagebox(L2Trainer.summary) }
+    cmd.menu_text = 'L2 学习结果'
+    cmd.status_bar_text = '查看 L2 样本数量、规则候选和来源'
+    cmd.tooltip = 'L2 学习结果'
     cmd.set_validation_proc { Sketchup.active_model ? MF_ENABLED : MF_DISABLED }
     cmd
   end
@@ -427,6 +463,8 @@ module Sulinecad
     trace_command = trace_command_obj
     trace_inspector_command = trace_inspector_command_obj
     trial_compare_command = trial_compare_command_obj
+    l2_import_command = l2_import_command_obj
+    l2_summary_command = l2_summary_command_obj
 
     inspect_command = UI::Command.new('检查导入对象') do
       UI.messagebox(Inspector.export)
@@ -452,6 +490,8 @@ module Sulinecad
     commands[:trace] = trace_command
     commands[:trace_inspector] = trace_inspector_command
     commands[:trial_compare] = trial_compare_command
+    commands[:l2_import] = l2_import_command
+    commands[:l2_summary] = l2_summary_command
     commands[:inspect] = inspect_command
     commands[:settings] = settings_command
     commands[:reload] = reload_command
@@ -467,14 +507,19 @@ module Sulinecad
     submenu.add_item(trace_command)
     submenu.add_item(trace_inspector_command)
     submenu.add_item(trial_compare_command)
+    submenu.add_item(l2_import_command)
+    submenu.add_item(l2_summary_command)
     submenu.add_item(inspect_command)
     submenu.add_separator
     submenu.add_item(settings_command)
     submenu.add_separator
     submenu.add_item(reload_command)
     $sulinecad_submenu = submenu
-    $sulinecad_added_commands = { trace: true, trace_inspector: true, trial_compare: true }
-    DebugLog.log("register_ui: registered 12 commands under Plugins/Sulinecad")
+    $sulinecad_added_commands = {
+      trace: true, trace_inspector: true, trial_compare: true,
+      l2_import: true, l2_summary: true
+    }
+    DebugLog.log("register_ui: registered 14 commands under Plugins/Sulinecad")
   end
 end
 

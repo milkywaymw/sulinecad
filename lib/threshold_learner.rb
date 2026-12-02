@@ -78,6 +78,11 @@ module Sulinecad
         File.delete(path) if File.exist?(path)
       end
 
+      # 清除试算用的临时覆盖（重载时调用，避免残留）。
+      def clear_override
+        @override = nil
+      end
+
       # samples: [{ name: 'wide_ratio', value: 0.85, positive: true }, ...]
       # positive 类应 >= 阈值，negative 类应 < 阈值。
       # 取两类边界的中点；不可分返回 nil（调用方保留默认值）。

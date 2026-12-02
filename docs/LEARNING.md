@@ -77,6 +77,34 @@
 - 如果纠正大多是「同一种柜型反复出现」→ 案例库收益最大。
 - 如果每次都是「没见过的新结构」→ 才需要往参数学习 / 规则归纳走。
 
+## 当前实现状态
+
+| 层 | 已落地 | 代码 |
+| --- | --- | --- |
+| L1 案例库 | 精确签名 / 拓扑 / 类型模板 / 列模板四级匹配，记录候选与拒绝原因 | `lib/case_library.rb` |
+| 生成依据 | 每次生成记录命中方式、15 项判定值、每块板 bounds 与代码来源；板件级规则可带一句话解释和参照线 | `lib/generation_trace.rb`、`lib/cabinet_builder.rb` |
+| 可解释查看 | 「查看生成依据」「点选查看依据」只读面板 | `lib/inspector.rb`、`lib/trace_inspector_tool.rb` |
+| 试算对比 | 同一线框按当前/候选参数各生成一次，叠加显示新增/消失/移动 | `lib/trial_compare.rb`、`lib/trial_compare_tool.rb` |
+| L2 阈值 | 只学数字阈值，支持临时覆盖（试算用），学习结果可手动改 | `lib/threshold_learner.rb` |
+| L2 样本 | 纠正报告 + 生成记录 → 样本（判定条件 / 改动字段 / 代码位置）→ 规则候选统计 | `lib/l2_trainer.rb` |
+
+L2 样本结构（`sulinecad_corrections.json`，仅本机）：
+
+```json
+{
+  "samples": [{
+    "id": 1,
+    "source_name": "A_Ccff9a4d1.dwg",
+    "method": "rules",
+    "conditions": { "outer_width_mm": 2395, "wide_left": true, "top_bottom_mm": 2740 },
+    "changes": [{ "kind": "changed", "fields": ["y0", "z0", "y1", "z1"], "source": "cabinet_builder.rb:629" }]
+  }],
+  "learning": { "rules": [{ "pattern": "changed:(空名):y0,y1,z0,z1", "count": 1, "confidence": "low" }] }
+}
+```
+
+样本数不足时只统计、不自动改规则；置信度分 `low / medium / high`，达到阈值才建议改代码。
+
 ## 风险
 
 - 案例回放可能把旧尺寸套到新线框上 → 必须按特征匹配，不能盲目复制。
