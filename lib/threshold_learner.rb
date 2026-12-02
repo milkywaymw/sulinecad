@@ -43,9 +43,21 @@ module Sulinecad
         { 'thresholds' => {} }
       end
 
-      # 规则从这里取阈值：学习结果优先，没有则回退默认值。
+      # 临时覆盖阈值（试算对比用）：只在 block 内生效，结束后恢复。
+      def with_override(values)
+        previous = @override
+        @override = (values || {}).each_with_object({}) do |(key, value), out|
+          out[key.to_s] = value
+        end
+        yield
+      ensure
+        @override = previous
+      end
+
+      # 规则从这里取阈值：临时覆盖 > 学习结果 > 默认值。
       def get(name)
         key = name.to_s
+        return @override[key].to_f if @override && @override.key?(key)
         value = (load['thresholds'] || {})[key]
         return DEFAULTS.fetch(key) unless value
         value.to_f

@@ -12,6 +12,8 @@ require_relative 'lib/loop_finder'
 require_relative 'lib/cabinet_builder'
 require_relative 'lib/generation_trace'
 require_relative 'lib/trace_inspector_tool'
+require_relative 'lib/trial_compare'
+require_relative 'lib/trial_compare_tool'
 require_relative 'lib/case_library'
 require_relative 'lib/correction_analyzer'
 require_relative 'lib/correction_report'
@@ -25,7 +27,7 @@ require_relative 'ui/settings_dialog'
 require_relative 'ui/board_relations_dialog'
 
 module Sulinecad
-  VERSION = '1.42.0'
+  VERSION = '1.43.0'
   MM_PER_INCH = 25.4
 
   def self.activate
@@ -281,7 +283,8 @@ module Sulinecad
       lib/case_template.rb lib/cabinet_builder.rb lib/clipboard_reader.rb lib/placement_tool.rb
       lib/cad_paste.rb lib/inspector.rb lib/case_library.rb lib/correction_analyzer.rb
       lib/feature_extractor.rb lib/threshold_learner.rb lib/generation_trace.rb
-      lib/trace_inspector_tool.rb lib/correction_report.rb lib/auto_reload.rb
+      lib/trace_inspector_tool.rb lib/trial_compare.rb lib/trial_compare_tool.rb
+      lib/correction_report.rb lib/auto_reload.rb
       ui/settings_dialog.rb ui/board_relations_dialog.rb ui/correction_report_dialog.rb
     ]
     files.each { |file| load File.join(__dir__, file) }
@@ -305,6 +308,11 @@ module Sulinecad
         $sulinecad_submenu.add_item(trace_inspector_command_obj)
         $sulinecad_added_commands[:trace_inspector] = true
         DebugLog.log('reload: added 点选查看依据 to existing menu')
+      end
+      unless $sulinecad_added_commands[:trial_compare]
+        $sulinecad_submenu.add_item(trial_compare_command_obj)
+        $sulinecad_added_commands[:trial_compare] = true
+        DebugLog.log('reload: added 试算对比 to existing menu')
       end
     end
 
@@ -346,6 +354,16 @@ module Sulinecad
     cmd.menu_text = '点选查看依据'
     cmd.status_bar_text = '点柜体板件，高亮板件与参照线并显示生成依据（Esc 退出）'
     cmd.tooltip = '点选查看依据（只读，不修改模型）'
+    cmd.set_validation_proc { Sketchup.active_model ? MF_ENABLED : MF_DISABLED }
+    cmd
+  end
+
+  # 「试算对比」命令：同一线框按当前/候选参数各生成一次，叠加显示变化。
+  def self.trial_compare_command_obj
+    cmd = UI::Command.new('试算对比...') { TrialCompare.run_interactive }
+    cmd.menu_text = '试算对比...'
+    cmd.status_bar_text = '选中源线框，比较改一个参数后新增/消失/移动的板件（只读）'
+    cmd.tooltip = '试算对比（不保存模型）'
     cmd.set_validation_proc { Sketchup.active_model ? MF_ENABLED : MF_DISABLED }
     cmd
   end
@@ -408,6 +426,7 @@ module Sulinecad
 
     trace_command = trace_command_obj
     trace_inspector_command = trace_inspector_command_obj
+    trial_compare_command = trial_compare_command_obj
 
     inspect_command = UI::Command.new('检查导入对象') do
       UI.messagebox(Inspector.export)
@@ -432,6 +451,7 @@ module Sulinecad
     commands[:correction_report] = report_command
     commands[:trace] = trace_command
     commands[:trace_inspector] = trace_inspector_command
+    commands[:trial_compare] = trial_compare_command
     commands[:inspect] = inspect_command
     commands[:settings] = settings_command
     commands[:reload] = reload_command
@@ -446,14 +466,15 @@ module Sulinecad
     submenu.add_item(report_command)
     submenu.add_item(trace_command)
     submenu.add_item(trace_inspector_command)
+    submenu.add_item(trial_compare_command)
     submenu.add_item(inspect_command)
     submenu.add_separator
     submenu.add_item(settings_command)
     submenu.add_separator
     submenu.add_item(reload_command)
     $sulinecad_submenu = submenu
-    $sulinecad_added_commands = { trace: true, trace_inspector: true }
-    DebugLog.log("register_ui: registered 11 commands under Plugins/Sulinecad")
+    $sulinecad_added_commands = { trace: true, trace_inspector: true, trial_compare: true }
+    DebugLog.log("register_ui: registered 12 commands under Plugins/Sulinecad")
   end
 end
 
