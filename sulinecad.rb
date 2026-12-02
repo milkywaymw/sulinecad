@@ -28,7 +28,7 @@ require_relative 'ui/settings_dialog'
 require_relative 'ui/board_relations_dialog'
 
 module Sulinecad
-  VERSION = '1.44.0'
+  VERSION = '1.45.0'
   MM_PER_INCH = 25.4
 
   def self.activate
@@ -155,7 +155,8 @@ module Sulinecad
       if instance
         Sulinecad::GenerationTrace.context_merge(
           'segments' => segments.length,
-          'cabinet_type' => source[:cabinet_type].to_s
+          'cabinet_type' => source[:cabinet_type].to_s,
+          'source_name' => source[:source_name].to_s
         )
         # 案例匹配过程（候选、命中方式、拒绝原因）一起存进生成记录，
         # 面板才能回答「为什么没命中案例、最后走了哪条路」。
@@ -202,6 +203,7 @@ module Sulinecad
         DebugLog.log("collect_cad_segments: using selection #{chosen.class} " \
                      "#{chosen.respond_to?(:definition) ? chosen.definition.name : ''} segments=#{segments.length}")
         return { segments: segments, origin: origin, sources: 1,
+                 source_name: chosen.respond_to?(:definition) ? chosen.definition.name : nil,
                  cabinet_type: CabinetType.from_entity(chosen) }
       end
     end
@@ -220,6 +222,7 @@ module Sulinecad
                    "using #{sources.length} copy/copies of #{source.definition.name} " \
                    "origin=#{origin.map { |v| v.round(3) }.inspect}")
       return { segments: segments, origin: origin, sources: sources.length,
+               source_name: source.definition.name,
                cabinet_type: CabinetType.from_entity(source) }
     end
 
@@ -238,6 +241,7 @@ module Sulinecad
     end
     DebugLog.log("collect_cad_segments: fallback to #{targets.length} selected/context entity(s)")
     { segments: segments, origin: [0.0, 0.0, 0.0], sources: 0,
+      source_name: nil,
       cabinet_type: targets.map { |entity| CabinetType.from_entity(entity) }.compact.first }
   end
 
@@ -321,6 +325,11 @@ module Sulinecad
         $sulinecad_added_commands[:l2_import] = true
         DebugLog.log('reload: added L2 导入纠正报告 to existing menu')
       end
+      unless $sulinecad_added_commands[:l2_capture]
+        $sulinecad_submenu.add_item(l2_capture_command_obj)
+        $sulinecad_added_commands[:l2_capture] = true
+        DebugLog.log('reload: added L2 记录柜体修改 to existing menu')
+      end
       unless $sulinecad_added_commands[:l2_summary]
         $sulinecad_submenu.add_item(l2_summary_command_obj)
         $sulinecad_added_commands[:l2_summary] = true
@@ -390,6 +399,16 @@ module Sulinecad
     cmd.menu_text = 'L2 导入纠正报告...'
     cmd.status_bar_text = '选择纠正报告 JSON，导入 L2 样本库并重新学习'
     cmd.tooltip = 'L2 导入纠正报告（样本库在本机）'
+    cmd.set_validation_proc { Sketchup.active_model ? MF_ENABLED : MF_DISABLED }
+    cmd
+  end
+
+  # 「L2 记录柜体修改」命令：选中改过的柜体，直接和生成记录对比记样本。
+  def self.l2_capture_command_obj
+    cmd = UI::Command.new('L2 记录柜体修改') { L2Trainer.capture_interactive }
+    cmd.menu_text = 'L2 记录柜体修改'
+    cmd.status_bar_text = '选中手动改过的生成柜体，与生成记录对比并记入 L2 样本库'
+    cmd.tooltip = 'L2 记录柜体修改（不用导出报告）'
     cmd.set_validation_proc { Sketchup.active_model ? MF_ENABLED : MF_DISABLED }
     cmd
   end
@@ -464,6 +483,7 @@ module Sulinecad
     trace_inspector_command = trace_inspector_command_obj
     trial_compare_command = trial_compare_command_obj
     l2_import_command = l2_import_command_obj
+    l2_capture_command = l2_capture_command_obj
     l2_summary_command = l2_summary_command_obj
 
     inspect_command = UI::Command.new('检查导入对象') do
@@ -491,6 +511,7 @@ module Sulinecad
     commands[:trace_inspector] = trace_inspector_command
     commands[:trial_compare] = trial_compare_command
     commands[:l2_import] = l2_import_command
+    commands[:l2_capture] = l2_capture_command
     commands[:l2_summary] = l2_summary_command
     commands[:inspect] = inspect_command
     commands[:settings] = settings_command
@@ -508,6 +529,7 @@ module Sulinecad
     submenu.add_item(trace_inspector_command)
     submenu.add_item(trial_compare_command)
     submenu.add_item(l2_import_command)
+    submenu.add_item(l2_capture_command)
     submenu.add_item(l2_summary_command)
     submenu.add_item(inspect_command)
     submenu.add_separator
@@ -517,9 +539,9 @@ module Sulinecad
     $sulinecad_submenu = submenu
     $sulinecad_added_commands = {
       trace: true, trace_inspector: true, trial_compare: true,
-      l2_import: true, l2_summary: true
+      l2_import: true, l2_capture: true, l2_summary: true
     }
-    DebugLog.log("register_ui: registered 14 commands under Plugins/Sulinecad")
+    DebugLog.log("register_ui: registered 15 commands under Plugins/Sulinecad")
   end
 end
 

@@ -87,6 +87,7 @@
 | 试算对比 | 同一线框按当前/候选参数各生成一次，叠加显示新增/消失/移动 | `lib/trial_compare.rb`、`lib/trial_compare_tool.rb` |
 | L2 阈值 | 只学数字阈值，支持临时覆盖（试算用），学习结果可手动改 | `lib/threshold_learner.rb` |
 | L2 样本 | 纠正报告 + 生成记录 → 样本（判定条件 / 改动字段 / 代码位置）→ 规则候选统计 | `lib/l2_trainer.rb` |
+| L2 直接记录 | 选中改过的柜体，与生成记录对比出 diff，不用导出报告 | `lib/l2_trainer.rb` |
 
 L2 样本结构（`sulinecad_corrections.json`，仅本机）：
 
@@ -104,6 +105,8 @@ L2 样本结构（`sulinecad_corrections.json`，仅本机）：
 ```
 
 样本数不足时只统计、不自动改规则；置信度分 `low / medium / high`，达到阈值才建议改代码。
+
+直接记录的样本没有 `report_version`，但多一个 `capture` 字段（柜体名 + 生成时间），`signature` 以 `capture|` 开头，用于覆盖同一次修改。
 
 ## 风险
 
