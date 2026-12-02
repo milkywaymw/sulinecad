@@ -11,6 +11,7 @@ require_relative 'lib/board_semantics'
 require_relative 'lib/loop_finder'
 require_relative 'lib/cabinet_builder'
 require_relative 'lib/generation_trace'
+require_relative 'lib/trace_inspector_tool'
 require_relative 'lib/case_library'
 require_relative 'lib/correction_analyzer'
 require_relative 'lib/correction_report'
@@ -24,7 +25,7 @@ require_relative 'ui/settings_dialog'
 require_relative 'ui/board_relations_dialog'
 
 module Sulinecad
-  VERSION = '1.41.0'
+  VERSION = '1.42.0'
   MM_PER_INCH = 25.4
 
   def self.activate
@@ -280,7 +281,7 @@ module Sulinecad
       lib/case_template.rb lib/cabinet_builder.rb lib/clipboard_reader.rb lib/placement_tool.rb
       lib/cad_paste.rb lib/inspector.rb lib/case_library.rb lib/correction_analyzer.rb
       lib/feature_extractor.rb lib/threshold_learner.rb lib/generation_trace.rb
-      lib/correction_report.rb lib/auto_reload.rb
+      lib/trace_inspector_tool.rb lib/correction_report.rb lib/auto_reload.rb
       ui/settings_dialog.rb ui/board_relations_dialog.rb ui/correction_report_dialog.rb
     ]
     files.each { |file| load File.join(__dir__, file) }
@@ -292,10 +293,19 @@ module Sulinecad
     load File.join(__dir__, 'sulinecad.rb')
 
     # file_loaded? 守卫让 reload 不重建菜单，这里把新增命令补进已有子菜单。
-    if $sulinecad_submenu && !$sulinecad_trace_added
-      $sulinecad_submenu.add_item(trace_command_obj)
-      $sulinecad_trace_added = true
-      DebugLog.log('reload: added 查看生成依据 to existing menu')
+    if $sulinecad_submenu
+      # 兼容 1.40.9 的旧标记，避免升级后重复补加已有命令。
+      $sulinecad_added_commands ||= { trace: !!$sulinecad_trace_added }
+      unless $sulinecad_added_commands[:trace]
+        $sulinecad_submenu.add_item(trace_command_obj)
+        $sulinecad_added_commands[:trace] = true
+        DebugLog.log('reload: added 查看生成依据 to existing menu')
+      end
+      unless $sulinecad_added_commands[:trace_inspector]
+        $sulinecad_submenu.add_item(trace_inspector_command_obj)
+        $sulinecad_added_commands[:trace_inspector] = true
+        DebugLog.log('reload: added 点选查看依据 to existing menu')
+      end
     end
 
     message = "Sulinecad 已热重载 v#{VERSION}"
@@ -325,6 +335,18 @@ module Sulinecad
       model = Sketchup.active_model
       model && model.selection.length == 1 ? MF_ENABLED : MF_DISABLED
     end
+    cmd
+  end
+
+  # 「点选查看依据」命令：激活只读拾取工具，点板高亮并解释原因。
+  def self.trace_inspector_command_obj
+    cmd = UI::Command.new('点选查看依据') do
+      Sketchup.active_model.select_tool(TraceInspectorTool.new)
+    end
+    cmd.menu_text = '点选查看依据'
+    cmd.status_bar_text = '点柜体板件，高亮板件与参照线并显示生成依据（Esc 退出）'
+    cmd.tooltip = '点选查看依据（只读，不修改模型）'
+    cmd.set_validation_proc { Sketchup.active_model ? MF_ENABLED : MF_DISABLED }
     cmd
   end
 
@@ -385,6 +407,7 @@ module Sulinecad
     end
 
     trace_command = trace_command_obj
+    trace_inspector_command = trace_inspector_command_obj
 
     inspect_command = UI::Command.new('检查导入对象') do
       UI.messagebox(Inspector.export)
@@ -408,6 +431,7 @@ module Sulinecad
     commands[:relations] = relations_command
     commands[:correction_report] = report_command
     commands[:trace] = trace_command
+    commands[:trace_inspector] = trace_inspector_command
     commands[:inspect] = inspect_command
     commands[:settings] = settings_command
     commands[:reload] = reload_command
@@ -421,14 +445,15 @@ module Sulinecad
     submenu.add_item(relations_command)
     submenu.add_item(report_command)
     submenu.add_item(trace_command)
+    submenu.add_item(trace_inspector_command)
     submenu.add_item(inspect_command)
     submenu.add_separator
     submenu.add_item(settings_command)
     submenu.add_separator
     submenu.add_item(reload_command)
     $sulinecad_submenu = submenu
-    $sulinecad_trace_added = true
-    DebugLog.log("register_ui: registered 10 commands under Plugins/Sulinecad")
+    $sulinecad_added_commands = { trace: true, trace_inspector: true }
+    DebugLog.log("register_ui: registered 11 commands under Plugins/Sulinecad")
   end
 end
 
