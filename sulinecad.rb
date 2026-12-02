@@ -24,7 +24,7 @@ require_relative 'ui/settings_dialog'
 require_relative 'ui/board_relations_dialog'
 
 module Sulinecad
-  VERSION = '1.40.8'
+  VERSION = '1.40.9'
   MM_PER_INCH = 25.4
 
   def self.activate
@@ -286,6 +286,13 @@ module Sulinecad
     end
     load File.join(__dir__, 'sulinecad.rb')
 
+    # file_loaded? 守卫让 reload 不重建菜单，这里把新增命令补进已有子菜单。
+    if $sulinecad_submenu && !$sulinecad_trace_added
+      $sulinecad_submenu.add_item(trace_command_obj)
+      $sulinecad_trace_added = true
+      DebugLog.log('reload: added 查看生成依据 to existing menu')
+    end
+
     message = "Sulinecad 已热重载 v#{VERSION}"
     Sketchup.set_status_text(message)
     DebugLog.log(message)
@@ -293,6 +300,27 @@ module Sulinecad
   rescue StandardError => e
     DebugLog.log("Sulinecad reload FAILED: #{e.message}")
     "热重载失败：#{e.message}"
+  end
+
+  # 「查看生成依据」命令，供首次注册菜单和热重载补加共用。
+  def self.trace_command_obj
+    cmd = UI::Command.new('查看生成依据') do
+      model = Sketchup.active_model
+      instance = model && model.selection.to_a.find { |e| e.respond_to?(:definition) }
+      if instance.nil?
+        UI.messagebox('请先选中一个由 Sulinecad 生成的柜体。')
+      else
+        UI.messagebox(GenerationTrace.summary(instance))
+      end
+    end
+    cmd.menu_text = '查看生成依据'
+    cmd.status_bar_text = '查看选中柜体的生成条件、板件来源与阈值'
+    cmd.tooltip = '查看生成依据（排错 / L2 样本）'
+    cmd.set_validation_proc do
+      model = Sketchup.active_model
+      model && model.selection.length == 1 ? MF_ENABLED : MF_DISABLED
+    end
+    cmd
   end
 
   # 用 UI::Command 注册菜单命令：带菜单文字、状态栏提示、工具提示与可用性校验。
@@ -351,22 +379,7 @@ module Sulinecad
       model && model.selection.length >= 3 ? MF_ENABLED : MF_DISABLED
     end
 
-    trace_command = UI::Command.new('查看生成依据') do
-      model = Sketchup.active_model
-      instance = model && model.selection.to_a.find { |e| e.respond_to?(:definition) }
-      if instance.nil?
-        UI.messagebox('请先选中一个由 Sulinecad 生成的柜体。')
-      else
-        UI.messagebox(GenerationTrace.summary(instance))
-      end
-    end
-    trace_command.menu_text = '查看生成依据'
-    trace_command.status_bar_text = '查看选中柜体的生成条件、板件来源与阈值'
-    trace_command.tooltip = '查看生成依据（排错 / L2 样本）'
-    trace_command.set_validation_proc do
-      model = Sketchup.active_model
-      model && model.selection.length == 1 ? MF_ENABLED : MF_DISABLED
-    end
+    trace_command = trace_command_obj
 
     inspect_command = UI::Command.new('检查导入对象') do
       UI.messagebox(Inspector.export)
@@ -408,6 +421,8 @@ module Sulinecad
     submenu.add_item(settings_command)
     submenu.add_separator
     submenu.add_item(reload_command)
+    $sulinecad_submenu = submenu
+    $sulinecad_trace_added = true
     DebugLog.log("register_ui: registered 10 commands under Plugins/Sulinecad")
   end
 end
