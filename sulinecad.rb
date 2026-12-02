@@ -10,6 +10,7 @@ require_relative 'lib/cad_source'
 require_relative 'lib/board_semantics'
 require_relative 'lib/loop_finder'
 require_relative 'lib/cabinet_builder'
+require_relative 'lib/generation_trace'
 require_relative 'lib/case_library'
 require_relative 'lib/correction_analyzer'
 require_relative 'lib/correction_report'
@@ -23,7 +24,7 @@ require_relative 'ui/settings_dialog'
 require_relative 'ui/board_relations_dialog'
 
 module Sulinecad
-  VERSION = '1.40.7'
+  VERSION = '1.40.8'
   MM_PER_INCH = 25.4
 
   def self.activate
@@ -136,13 +137,25 @@ module Sulinecad
     model.start_operation('Sulinecad 闭合线框转柜体', true)
     begin
       if matched_case
+        Sulinecad::GenerationTrace.start(
+          'method' => 'case',
+          'case_id' => matched_case['id'],
+          'matched_by' => matched_case['matched_by'] || 'signature'
+        )
         instance = CaseLibrary.build(matched_case, settings, source[:origin], shift_x, shift_y, breakpoints)
         DebugLog.log("generate: case hit id=#{matched_case['id']} boards=#{matched_case['boards'].length} " \
                      "by=#{matched_case['matched_by'] || 'signature'}")
       else
         instance = CabinetBuilder.build(faces, settings, source[:origin], segments)
       end
-      created << instance if instance
+      if instance
+        Sulinecad::GenerationTrace.context_merge(
+          'segments' => segments.length,
+          'cabinet_type' => source[:cabinet_type].to_s
+        )
+        Sulinecad::GenerationTrace.attach(instance)
+        created << instance
+      end
       model.commit_operation
     rescue StandardError => e
       model.abort_operation
@@ -261,7 +274,7 @@ module Sulinecad
       lib/settings.rb lib/debug_log.rb lib/cabinet_type.rb lib/loop_finder.rb lib/board_relations.rb
       lib/case_template.rb lib/cabinet_builder.rb lib/clipboard_reader.rb lib/placement_tool.rb
       lib/cad_paste.rb lib/inspector.rb lib/case_library.rb lib/correction_analyzer.rb
-      lib/feature_extractor.rb lib/threshold_learner.rb
+      lib/feature_extractor.rb lib/threshold_learner.rb lib/generation_trace.rb
       lib/correction_report.rb lib/auto_reload.rb
       ui/settings_dialog.rb ui/board_relations_dialog.rb ui/correction_report_dialog.rb
     ]
@@ -338,6 +351,23 @@ module Sulinecad
       model && model.selection.length >= 3 ? MF_ENABLED : MF_DISABLED
     end
 
+    trace_command = UI::Command.new('查看生成依据') do
+      model = Sketchup.active_model
+      instance = model && model.selection.to_a.find { |e| e.respond_to?(:definition) }
+      if instance.nil?
+        UI.messagebox('请先选中一个由 Sulinecad 生成的柜体。')
+      else
+        UI.messagebox(GenerationTrace.summary(instance))
+      end
+    end
+    trace_command.menu_text = '查看生成依据'
+    trace_command.status_bar_text = '查看选中柜体的生成条件、板件来源与阈值'
+    trace_command.tooltip = '查看生成依据（排错 / L2 样本）'
+    trace_command.set_validation_proc do
+      model = Sketchup.active_model
+      model && model.selection.length == 1 ? MF_ENABLED : MF_DISABLED
+    end
+
     inspect_command = UI::Command.new('检查导入对象') do
       UI.messagebox(Inspector.export)
     end
@@ -359,6 +389,7 @@ module Sulinecad
     commands[:case_library] = case_library_command
     commands[:relations] = relations_command
     commands[:correction_report] = report_command
+    commands[:trace] = trace_command
     commands[:inspect] = inspect_command
     commands[:settings] = settings_command
     commands[:reload] = reload_command
@@ -371,12 +402,13 @@ module Sulinecad
     submenu.add_item(case_library_command)
     submenu.add_item(relations_command)
     submenu.add_item(report_command)
+    submenu.add_item(trace_command)
     submenu.add_item(inspect_command)
     submenu.add_separator
     submenu.add_item(settings_command)
     submenu.add_separator
     submenu.add_item(reload_command)
-    DebugLog.log("register_ui: registered 9 commands under Plugins/Sulinecad")
+    DebugLog.log("register_ui: registered 10 commands under Plugins/Sulinecad")
   end
 end
 

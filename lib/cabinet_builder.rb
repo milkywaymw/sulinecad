@@ -2,6 +2,7 @@
 
 require 'time'
 require_relative 'threshold_learner'
+require_relative 'generation_trace'
 
 module Sulinecad
   # 按用户人工纠正的理想对象构造柜体，按线框特征自动切换三种样式：
@@ -24,6 +25,12 @@ module Sulinecad
     # segments 为原始线框线段，用于识别面数据会合并掉的局部双横线。
     def self.build(faces, settings, origin = [0.0, 0.0, 0.0], segments = nil)
       return nil if faces.empty?
+
+      Sulinecad::GenerationTrace.start(
+        'method' => 'rules',
+        'depth_mm' => settings['depth_mm'].to_f,
+        'board_thickness_mm' => settings['board_thickness_mm'].to_f
+      )
 
       thickness_in = settings['board_thickness_mm'].to_f / MM_PER_INCH
       depth_in = settings['depth_mm'].to_f / MM_PER_INCH
@@ -275,6 +282,26 @@ module Sulinecad
       symmetric_end_bands = has_internal_dividers &&
         top_band > thickness_in * 1.5 && bottom_band > thickness_in * 1.5 &&
         (top_band - bottom_band).abs <= tol
+
+      # 记录本次生成的关键判断值与阈值：L2 可从「生成记录 + 纠正 diff」
+      # 里学到哪些条件组合导致人工改动，而不是只靠最终结果反推。
+      Sulinecad::GenerationTrace.decision('style_and_thresholds', {
+        'outer_width_mm' => (outer_width * MM_PER_INCH).round(2),
+        'outer_height_mm' => (outer_height * MM_PER_INCH).round(2),
+        'depth_mm' => settings['depth_mm'].to_f,
+        'thickness_mm' => settings['board_thickness_mm'].to_f,
+        'top_bottom_mm' => (top_bottom * MM_PER_INCH).round(2),
+        'left_covers_top' => left_covers_top,
+        'right_covers_top' => right_covers_top,
+        'split_sides' => split_sides,
+        'wide_left' => wide_left,
+        'wide_right' => wide_right,
+        'wide_top' => wide_top,
+        'has_internal_dividers' => has_internal_dividers,
+        'symmetric_end_bands' => symmetric_end_bands,
+        'wide_ratio' => Sulinecad::ThresholdLearner.get('wide_ratio'),
+        'full_ratio' => Sulinecad::ThresholdLearner.get('full_ratio')
+      })
 
       # 单侧侧边线且无内部竖分隔（单开间）时，缺侧那边背板贴外框边缘；
       # 多开间或两侧都缺（无内边线样式）仍用内边。
@@ -826,6 +853,15 @@ module Sulinecad
       face.pushpull(distance)
       group.name = name
       group.material = material if material
+      # 生成依据：记录每块板的尺寸和产生它的代码位置，随柜体实例保存。
+      if defined?(Sulinecad::GenerationTrace) && Sulinecad::GenerationTrace.active?
+        b = group.bounds
+        bounds = [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]
+                 .map { |v| (v * MM_PER_INCH).round(2) }
+        location = caller_locations(1, 1).first
+        source = location ? "#{File.basename(location.path)}:#{location.lineno}" : nil
+        Sulinecad::GenerationTrace.board(name, bounds, source)
+      end
       group
     end
 
