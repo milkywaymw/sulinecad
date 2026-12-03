@@ -73,6 +73,25 @@ SketchUp 插件：把从 AutoCAD 复制粘贴进来的 2D 立面线框，自动�
 
 样本库只在本机，不随仓库分发。
 
+### 结构理解（实验）
+
+独立的 `StructuralAnalyzer` 把正立面线框读成「板件 / 拼接 / 正面区域 / 开放空间」，
+用来验证「几何连续不等于同一块板」。它不生成模型，也不影响现有转换。
+
+```bash
+ruby tools/analyze_dxf.rb plan.dxf          # 文本摘要
+ruby tools/analyze_dxf.rb plan.dxf --json   # 完整报告
+```
+
+```ruby
+segments = Sulinecad::StructuralAnalyzer.parse_dxf_file('plan.dxf')
+report = Sulinecad::StructuralAnalyzer.analyze(segments, depth_mm: 600)
+```
+
+典型输出：19 条 LINE → 17 个闭合面 → 6 块板（3 层板 / 1 顶板 / 2 侧板分段）
+→ 8 个正面区域 → 3 个开放空间 → 1 处 Y=2127 拼接缝。详见
+[`docs/STRUCTURAL_ANALYZER.md`](docs/STRUCTURAL_ANALYZER.md)。
+
 ### 设置
 
 **扩展程序 → Sulinecad → 设置…**
@@ -113,6 +132,7 @@ SketchUp 插件：把从 AutoCAD 复制粘贴进来的 2D 立面线框，自动�
 ```
 sulinecad.rb              入口：注册菜单、加载模块
 lib/loop_finder.rb        从边线识别闭合环
+lib/structural_analyzer.rb 结构理解：板件 / 拼接 / 正面区域 / 开放空间（纯数据）
 lib/cabinet_builder.rb    柜体板件生成规则（算特征与锚点）
 lib/rule_engine.rb        规则数据表解释器
 sulinecad_rules.json      条件 → 决策规则表（可自动修改/停用/回滚）
@@ -134,8 +154,8 @@ lib/debug_log.rb          调试日志
 ui/settings_dialog.rb     设置面板
 ui/correction_report_dialog.rb 纠正报告面板
 test/test_plugin.rb       回归测试
-tools/                    离线分析 / 导入脚本（analyze_correction、import_corrections、diagnose_match、rule_proposals、rule_review）
-docs/                     设计文档、修改机制、自学习方向
+tools/                    离线分析 / 导入脚本（analyze_correction、analyze_dxf、import_corrections、diagnose_match、rule_proposals、rule_review）
+docs/                     设计文档、修改机制、自学习方向、结构理解
 TODO.md                   待办 / 已知问题
 ```
 

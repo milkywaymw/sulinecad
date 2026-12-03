@@ -1,0 +1,189 @@
+# frozen_string_literal: true
+
+# 结构理解引擎测试（纯数据，不需要模型）：
+#   load '<项目目录>/test/test_structural_analyzer.rb'; $su_structural_analyzer_test_result
+#
+# Golden Test 001：四开间衣柜 + 右侧三层开放格 + 拼接侧板。
+# 19 条原始 LINE → 17 个闭合面 → 6 块板（3 层板 / 1 顶板 / 2 侧板分段）
+# → 8 个正面区域 → 3 个开放空间 → 1 处 Y=2127 拼接缝。
+#
+# 关键断言：右侧板是上下两块独立板件，不能合并成一块。
+
+root = File.expand_path('..', __dir__) + '/'
+load root + 'lib/structural_analyzer.rb'
+
+module StructuralAnalyzerTest
+  # Golden Test 001：左下角为原点的正立面毫米坐标（19 条 LINE）。
+  GOLDEN = [
+    ['61', 2050.0, 2840.0, 2050.0, 0.0],
+    ['62', 0.0, 2840.0, 0.0, 0.0],
+    ['63', 2000.0, 2840.0, 2000.0, 2127.0],
+    ['64', 2000.0, 2127.0, 2000.0, 0.0],
+    ['65', 500.0, 2770.0, 500.0, 2127.0],
+    ['66', 500.0, 2127.0, 500.0, 0.0],
+    ['67', 1000.0, 2770.0, 1000.0, 2127.0],
+    ['68', 1000.0, 2127.0, 1000.0, 0.0],
+    ['69', 1500.0, 2770.0, 1500.0, 0.0],
+    ['6A', 0.0, 0.0, 2050.0, 0.0],
+    ['6B', 1500.0, 780.0, 2000.0, 780.0],
+    ['6C', 1500.0, 762.0, 2000.0, 762.0],
+    ['6D', 0.0, 2840.0, 2050.0, 2840.0],
+    ['6E', 0.0, 2770.0, 2000.0, 2770.0],
+    ['6F', 0.0, 2127.0, 2050.0, 2127.0],
+    ['70', 1500.0, 1248.0, 2000.0, 1248.0],
+    ['71', 1500.0, 1230.0, 2000.0, 1230.0],
+    ['72', 1500.0, 1699.21, 2000.0, 1699.21],
+    ['73', 1500.0, 1681.21, 2000.0, 1681.21]
+  ].freeze
+
+  def self.run
+    results = []
+    segments = GOLDEN.map do |handle, x1, y1, x2, y2|
+      { handle: handle, layer: '0', x1: x1, y1: y1, x2: x2, y2: y2 }
+    end
+    report = Sulinecad::StructuralAnalyzer.analyze(segments, depth_mm: 600)
+    counts = report['counts']
+
+    # 1) 原始线段全部读入
+    assert(counts['segments'] == 19, "原始线段数应为 19，实际 #{counts['segments']}")
+    results << 'PASS segments'
+
+    # 2) 归一化后 17 个闭合面
+    assert(counts['faces'] == 17, "闭合面应为 17，实际 #{counts['faces']}")
+    results << 'PASS faces'
+
+    # 3) 3 块 18mm 层板
+    shelves = report['boards'].select { |b| b['kind'] == 'shelf' }
+    assert(shelves.length == 3, "层板应为 3 块，实际 #{shelves.length}")
+    assert(shelves.all? { |b| (b['thickness'] - 18.0).abs < 0.01 }, '层板厚度不是 18mm')
+    assert(shelves.all? { |b| (b['width'] - 500.0).abs < 0.01 }, '层板宽度不是 500mm')
+    results << 'PASS shelves'
+
+    # 4) 1 块 2000 × 70mm 顶板
+    tops = report['boards'].select { |b| b['kind'] == 'top' }
+    assert(tops.length == 1, "顶板应为 1 块，实际 #{tops.length}")
+    assert((tops[0]['width'] - 2000.0).abs < 0.01 && (tops[0]['height'] - 70.0).abs < 0.01,
+           "顶板尺寸错误：#{tops[0]['width']} × #{tops[0]['height']}")
+    results << 'PASS top'
+
+    # 5) 右侧上、下两块独立板件（不是一块）
+    sides = report['boards'].select { |b| b['kind'] == 'right_side' }
+    assert(sides.length == 2, "右侧板应为 2 块，实际 #{sides.length}")
+    assert((sides.map { |b| b['height'] }.sort - [713.0, 2127.0]).all? { |v| v.abs < 0.01 },
+           "右侧板高度错误：#{sides.map { |b| b['height'] }.inspect}")
+    results << 'PASS side-parts'
+
+    # 6) 拼接位置 Y=2127
+    assemblies = report['assemblies']
+    assert(assemblies.length == 1, "拼接组件应为 1 个，实际 #{assemblies.length}")
+    assembly = assemblies.first
+    joint = assembly['joints'].first
+    assert(assembly['role'] == 'right_side_panel', "拼接角色错误：#{assembly['role']}")
+    assert(joint['type'] == 'edge_to_edge', "拼接类型错误：#{joint['type']}")
+    assert((joint['position'] - 2127.0).abs < 0.01, "拼接位置错误：#{joint['position']}")
+    results << 'PASS joint'
+
+    # 7) 不把上下侧板合并成一块实体板
+    assert(assembly['parts'].length == 2, '拼接组件应包含两块板')
+    assert(!report['boards'].any? { |b| b['kind'] == 'right_side' && (b['height'] - 2840.0).abs < 0.01 },
+           '上下侧板被错误合并成一块整板')
+    results << 'PASS not-merged'
+
+    # 8) 8 个正面面板区域
+    assert(counts['facades'] == 8, "正面区域应为 8，实际 #{counts['facades']}")
+    assert(report['facades'].any? { |f| (f['width'] - 500.0).abs < 0.01 && (f['height'] - 762.0).abs < 0.01 },
+           '右下方 500×762 正面区域缺失')
+    results << 'PASS facades'
+
+    # 9) 3 个开放空间，净高 427.79 / 433.21 / 450
+    openings = report['openings']
+    assert(openings.length == 3, "开放空间应为 3，实际 #{openings.length}")
+    heights = openings.map { |o| o['height'].round(2) }.sort
+    expected = [427.79, 433.21, 450.0]
+    assert(heights == expected, "开放空间净高错误：#{heights.inspect}")
+    assert(openings.all? { |o| (o['width'] - 500.0).abs < 0.01 }, '开放空间宽度不是 500mm')
+    results << 'PASS openings'
+
+    # 10) 保留原始 LINE Handle 作为推理证据
+    assert(report['boards'].all? { |b| !Array(b['handles']).empty? }, '板件缺少 Handle 证据')
+    assert(report['facades'].all? { |f| !Array(f['handles']).empty? }, '正面区域缺少 Handle 证据')
+    assert(joint['handles'].include?('6F'), "拼接缝未保留 6F：#{joint['handles'].inspect}")
+    top = tops.first
+    assert(top['handles'].include?('6E'), "顶板未保留 6E：#{top['handles'].inspect}")
+    results << 'PASS handles'
+
+    # 11) 反例：没有拼接缝时不能凭空拆成两块
+    single = [
+      { handle: 'a', x1: 0.0, y1: 0.0, x2: 1000.0, y2: 0.0 },
+      { handle: 'b', x1: 0.0, y1: 2000.0, x2: 1000.0, y2: 2000.0 },
+      { handle: 'c', x1: 0.0, y1: 0.0, x2: 0.0, y2: 2000.0 },
+      { handle: 'd', x1: 1000.0, y1: 0.0, x2: 1000.0, y2: 2000.0 },
+      { handle: 'e', x1: 950.0, y1: 0.0, x2: 950.0, y2: 2000.0 }
+    ]
+    single_report = Sulinecad::StructuralAnalyzer.analyze(single)
+    single_sides = single_report['boards'].select { |b| b['kind'] == 'right_side' }
+    assert(single_sides.length == 1, "无拼接缝时侧板应为 1 块，实际 #{single_sides.length}")
+    assert(single_report['assemblies'].empty?, '无拼接缝时不应生成拼接组件')
+    results << 'PASS no-false-joint'
+
+    # 12) DXF LINE 解析
+    dxf = <<~DXF
+      0
+      LINE
+      5
+      61
+      8
+      0
+      10
+      0.0
+      20
+      0.0
+      11
+      100.0
+      21
+      0.0
+      0
+      LINE
+      5
+      62
+      8
+      0
+      10
+      0.0
+      20
+      0.0
+      11
+      0.0
+      21
+      100.0
+    DXF
+    parsed = Sulinecad::StructuralAnalyzer.parse_dxf(dxf)
+    assert(parsed.length == 2, "DXF 应解析出 2 条 LINE，实际 #{parsed.length}")
+    assert(parsed.map { |s| s[:handle] } == %w[61 62], 'DXF Handle 解析错误')
+    results << 'PASS dxf'
+
+    # 13) 原始坐标偏移时默认平移到左下角原点，结论不变
+    shifted = segments.map do |seg|
+      seg.merge(x1: seg[:x1] + 10_000, y1: seg[:y1] + 5_000,
+                x2: seg[:x2] + 10_000, y2: seg[:y2] + 5_000)
+    end
+    shifted_report = Sulinecad::StructuralAnalyzer.analyze(shifted)
+    shifted_joint = shifted_report['assemblies'].first['joints'].first
+    assert((shifted_joint['position'] - 2127.0).abs < 0.01,
+           "平移后拼接位置错误：#{shifted_joint['position']}")
+    assert(shifted_report['counts'] == counts, '平移后统计结果变化')
+    raw = Sulinecad::StructuralAnalyzer.analyze(shifted, normalize_origin: false)
+    raw_joint = raw['assemblies'].first['joints'].first
+    assert((raw_joint['position'] - 7127.0).abs < 0.01,
+           "关闭平移后应保留绝对坐标：#{raw_joint['position']}")
+    results << 'PASS normalize-origin'
+
+    results.join(' | ')
+  end
+
+  def self.assert(condition, message)
+    raise message unless condition
+  end
+end
+
+$su_structural_analyzer_test_result = StructuralAnalyzerTest.run

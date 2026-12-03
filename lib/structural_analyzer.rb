@@ -1,0 +1,609 @@
+# frozen_string_literal: true
+
+require_relative 'loop_finder'
+
+module Sulinecad
+  # 结构理解引擎 v1.0：把 CAD 正立面线框读成「板件 / 拼接 / 正面区域 / 开放空间」，
+  # 而不是直接生成三维柜体。
+  #
+  # 独立、纯数据、不依赖 SketchUp，也不修改 CabinetBuilder。先用测试和回归验证
+  # 它理解得对不对，之后再逐步接管旧的生成判断。
+  #
+  # 设计原则：
+  #   1. 几何线条不等于板件；
+  #   2. 闭合面不等于空间；
+  #   3. 连续几何不等于同一块实体板；
+  #   4. 同一条线可以具有不同的结构语义；
+  #   5. 一个逻辑组件可以由多块实际板件拼接组成（BoardAssembly）。
+  #
+  # 输入：线段数组，每项支持
+  #   { handle:, layer:, x1:, y1:, x2:, y2: }   或   [[x1, y1], [x2, y2]]
+  # 单位：毫米，正立面坐标。
+  #
+  # 输出：见 #analyze 返回的 Hash（schema / input / normalized / boards /
+  #       assemblies / facades / openings / counts / uncertainties）。
+  module StructuralAnalyzer
+    SCHEMA_VERSION = 1
+
+    # 顶点/端点合并容差，以及「两条线是否共线」的判定容差。
+    TOLERANCE_MM = 0.5
+    # 正立面投影里，板件通常是一条窄带；超过这个宽度就不再当窄板。
+    STRIP_MAX_MM = 80.0
+    # 18mm 层板 + 余量；超过它的横带不再叫层板。
+    SHELF_MAX_MM = 25.0
+    # 窄带的长宽比门槛，避免把普通小矩形当板。
+    ASPECT_MIN = 3.0
+    MIN_STRIP_LENGTH_MM = 100.0
+
+    class << self
+      # 主入口：线框 → 结构报告。
+      def analyze(segments, options = {})
+        segs = dedupe(normalize(segments))
+        return empty_report(options) if segs.empty?
+
+        segs = translate_to_origin(segs) if normalize_origin?(options)
+
+        points = segs.map { |s| [[s[:x1], s[:y1]], [s[:x2], s[:y2]]] }
+        polygons = LoopFinder.find_faces(points, TOLERANCE_MM)
+        faces = polygons.each_with_index.map { |poly, i| build_face(i, poly, segs) }
+        bounds = bounds_of(faces)
+
+        boards, large = extract_boards(faces, bounds, options)
+        facades, openings = classify_large(large, boards)
+        assemblies = detect_joints(boards, segs)
+
+        {
+          'schema' => SCHEMA_VERSION,
+          'units' => 'mm',
+          'input' => input_summary(segs, bounds),
+          'normalized' => {
+            'vertices' => count_vertices(segs),
+            'faces' => faces.length
+          },
+          'boards' => boards,
+          'assemblies' => assemblies,
+          'facades' => facades,
+          'openings' => openings,
+          'counts' => counts(segs, faces, boards, assemblies, facades, openings),
+          'uncertainties' => uncertainties(boards, facades, options)
+        }
+      end
+
+      # 解析 DXF 文本中的 LINE 实体（v1.0 只支持 LINE）。
+      # 返回可直接传给 #analyze 的线段数组。
+      def parse_dxf(text)
+        pairs = []
+        lines = text.to_s.split(/\r?\n/)
+        i = 0
+        while i + 1 < lines.length
+          pairs << [lines[i].strip, lines[i + 1]]
+          i += 2
+        end
+
+        segments = []
+        current = nil
+        pairs.each do |code, value|
+          if code == '0'
+            current = nil
+            if value.strip == 'LINE'
+              current = { handle: nil, layer: nil }
+              segments << current
+            end
+            next
+          end
+          next unless current
+
+          case code
+          when '5' then current[:handle] = value.strip
+          when '8' then current[:layer] = value.strip
+          when '10' then current[:x1] = value.to_f
+          when '20' then current[:y1] = value.to_f
+          when '11' then current[:x2] = value.to_f
+          when '21' then current[:y2] = value.to_f
+          end
+        end
+        segments.select { |s| s[:x1] && s[:y1] && s[:x2] && s[:y2] }
+      end
+
+      def parse_dxf_file(path)
+        parse_dxf(File.read(path, encoding: 'UTF-8', invalid: :replace, undef: :replace))
+      end
+
+      # 人类可读摘要，供控制台 / CLI 使用。
+      def summary(report)
+        counts = report['counts'] || {}
+        lines = []
+        lines << "线段 #{counts['segments']}  闭合面 #{counts['faces']}"
+        lines << "板件 #{counts['boards']}（层板 #{counts['shelves']} / 顶板 #{counts['tops']} / " \
+                 "侧板分段 #{counts['side_parts']}）"
+        lines << "拼接组件 #{counts['assemblies']}  拼接缝 #{counts['joints']}"
+        lines << "正面区域 #{counts['facades']}  开放空间 #{counts['openings']}"
+        Array(report['boards']).each do |board|
+          lines << format('  %-4s %-10s %8.1f × %-8.1f 厚 %-5.1f %s',
+                          board['id'], board['kind'], board['width'], board['height'],
+                          board['thickness'], "Handle #{Array(board['handles']).join('/')}")
+        end
+        Array(report['assemblies']).each do |assembly|
+          joints = Array(assembly['joints']).map do |joint|
+            "#{joint['axis']}=#{joint['position']}"
+          end.join(', ')
+          lines << "  拼接 #{assembly['role']}: #{Array(assembly['parts']).join(' + ')} @ #{joints}"
+        end
+        lines << "歧义项 #{Array(report['uncertainties']).length}"
+        lines.join("\n")
+      end
+
+      private
+
+      def empty_report(_options)
+        {
+          'schema' => SCHEMA_VERSION,
+          'units' => 'mm',
+          'input' => { 'segments' => 0, 'handles' => [], 'bounds' => nil },
+          'normalized' => { 'vertices' => 0, 'faces' => 0 },
+          'boards' => [],
+          'assemblies' => [],
+          'facades' => [],
+          'openings' => [],
+          'counts' => {
+            'segments' => 0, 'faces' => 0, 'boards' => 0, 'shelves' => 0,
+            'tops' => 0, 'side_parts' => 0, 'facades' => 0, 'openings' => 0,
+            'assemblies' => 0, 'joints' => 0
+          },
+          'uncertainties' => [{ 'kind' => 'input', 'reason' => '没有可用线段' }]
+        }
+      end
+
+      # ---- GeometryNormalizer -------------------------------------------
+
+      def normalize(segments)
+        Array(segments).filter_map do |item|
+          seg = segment_hash(item)
+          next if seg.nil?
+
+          x1, y1, x2, y2 = seg
+          next if (x1 - x2).abs <= TOLERANCE_MM && (y1 - y2).abs <= TOLERANCE_MM
+
+          handle, layer = item_meta(item)
+          {
+            handle: handle,
+            layer: layer,
+            x1: x1.to_f, y1: y1.to_f,
+            x2: x2.to_f, y2: y2.to_f
+          }
+        end
+      end
+
+      def segment_hash(item)
+        if item.is_a?(Hash)
+          x1 = number(item, :x1, 'x1')
+          y1 = number(item, :y1, 'y1')
+          x2 = number(item, :x2, 'x2')
+          y2 = number(item, :y2, 'y2')
+          return nil if [x1, y1, x2, y2].any?(&:nil?)
+
+          [x1, y1, x2, y2]
+        elsif item.is_a?(Array) && item.length == 2
+          a, b = item
+          return nil unless a.is_a?(Array) && b.is_a?(Array) && a.length >= 2 && b.length >= 2
+
+          [a[0], a[1], b[0], b[1]]
+        end
+      end
+
+      def item_meta(item)
+        return [nil, nil] unless item.is_a?(Hash)
+
+        handle = item[:handle] || item['handle']
+        layer = item[:layer] || item['layer']
+        [handle && handle.to_s, layer && layer.to_s]
+      end
+
+      def number(hash, symbol, string)
+        value = hash[symbol]
+        value = hash[string] if value.nil?
+        return nil if value.nil?
+
+        value.to_f
+      end
+
+      # 重复线段只保留一条；端点顺序无关。
+      def dedupe(segments)
+        seen = {}
+        segments.select do |seg|
+          a = [seg[:x1].round(3), seg[:y1].round(3)]
+          b = [seg[:x2].round(3), seg[:y2].round(3)]
+          key = [a, b].sort
+          next false if seen[key]
+
+          seen[key] = true
+        end
+      end
+
+      # 默认把左下角平移到原点，输出坐标与「正立面坐标」一致；
+      # 传 normalize_origin: false 可保留原始坐标。
+      def normalize_origin?(options)
+        value = options[:normalize_origin]
+        value = options['normalize_origin'] if value.nil?
+        value.nil? ? true : value
+      end
+
+      def translate_to_origin(segments)
+        xs = segments.flat_map { |seg| [seg[:x1], seg[:x2]] }
+        ys = segments.flat_map { |seg| [seg[:y1], seg[:y2]] }
+        dx = xs.min
+        dy = ys.min
+        return segments if dx.abs < 1e-9 && dy.abs < 1e-9
+
+        segments.map do |seg|
+          seg.merge(x1: seg[:x1] - dx, y1: seg[:y1] - dy,
+                    x2: seg[:x2] - dx, y2: seg[:y2] - dy)
+        end
+      end
+
+      # ---- TopologyBuilder ----------------------------------------------
+
+      def build_face(index, points, segments)
+        points = clean_polygon(points)
+        xs = points.map { |p| p[0] }
+        ys = points.map { |p| p[1] }
+        bbox = {
+          'x0' => round(xs.min), 'x1' => round(xs.max),
+          'y0' => round(ys.min), 'y1' => round(ys.max)
+        }
+        {
+          'index' => index,
+          'points' => points.map { |p| [round(p[0]), round(p[1])] },
+          'bbox' => bbox,
+          'width' => round(bbox['x1'] - bbox['x0']),
+          'height' => round(bbox['y1'] - bbox['y0']),
+          'area' => round(LoopFinder.signed_area(points).abs),
+          'handles' => handles_for_face(points, segments)
+        }
+      end
+
+      # 去掉连续重复点（T 型交点可能产生零长度边），避免证据误挂到别的线。
+      def clean_polygon(points)
+        cleaned = []
+        points.each do |point|
+          next if cleaned.any? && same_point?(cleaned.last, point)
+
+          cleaned << point
+        end
+        cleaned.pop if cleaned.length > 1 && same_point?(cleaned.first, cleaned.last)
+        cleaned
+      end
+
+      def same_point?(a, b)
+        near?(a[0], b[0]) && near?(a[1], b[1])
+      end
+
+      # 这个面的每条边分别由哪些原始线段支撑，保留 Handle 作为推理证据。
+      def handles_for_face(points, segments)
+        handles = []
+        points.each_with_index do |point, i|
+          other = points[(i + 1) % points.length]
+          next if same_point?(point, other)
+
+          segments.each do |seg|
+            next if seg[:handle].nil?
+
+            handles << seg[:handle] if segment_contains?(seg, point, other)
+          end
+        end
+        handles.compact.uniq.sort
+      end
+
+      def segment_contains?(seg, p, q)
+        on_segment?(seg, p) && on_segment?(seg, q)
+      end
+
+      def on_segment?(seg, point)
+        dx = seg[:x2] - seg[:x1]
+        dy = seg[:y2] - seg[:y1]
+        length_sq = dx * dx + dy * dy
+        return false if length_sq < 1e-9
+
+        t = ((point[0] - seg[:x1]) * dx + (point[1] - seg[:y1]) * dy) / length_sq
+        return false if t < -1e-6 || t > 1.0 + 1e-6
+
+        px = seg[:x1] + t * dx
+        py = seg[:y1] + t * dy
+        Math.hypot(px - point[0], py - point[1]) <= TOLERANCE_MM
+      end
+
+      def count_vertices(segments)
+        keys = {}
+        segments.each do |seg|
+          keys[[seg[:x1].round(3), seg[:y1].round(3)]] = true
+          keys[[seg[:x2].round(3), seg[:y2].round(3)]] = true
+        end
+        keys.length
+      end
+
+      def bounds_of(faces)
+        return nil if faces.empty?
+
+        xs = faces.flat_map { |f| [f['bbox']['x0'], f['bbox']['x1']] }
+        ys = faces.flat_map { |f| [f['bbox']['y0'], f['bbox']['y1']] }
+        { 'x0' => xs.min, 'x1' => xs.max, 'y0' => ys.min, 'y1' => ys.max }
+      end
+
+      def input_summary(segments, bounds)
+        {
+          'segments' => segments.length,
+          'handles' => segments.map { |s| s[:handle] }.compact.uniq.sort,
+          'layers' => segments.map { |s| s[:layer] }.compact.uniq.sort,
+          'bounds' => bounds
+        }
+      end
+
+      # ---- BoardExtractor ----------------------------------------------
+
+      # 窄带（长宽比大、短边小）当板件；其余大面留给正面 / 开放空间分析。
+      def extract_boards(faces, bounds, options)
+        boards = []
+        large = []
+        faces.each do |face|
+          if board_face?(face)
+            boards << board_from_face(face, bounds, options)
+          else
+            large << face
+          end
+        end
+        boards.each_with_index { |board, i| board['id'] = "b#{i + 1}" }
+        [boards, large]
+      end
+
+      def board_face?(face)
+        width = face['width']
+        height = face['height']
+        thin = [width, height].min
+        long = [width, height].max
+        thin.positive? && thin <= STRIP_MAX_MM &&
+          long >= MIN_STRIP_LENGTH_MM && long >= thin * ASPECT_MIN
+      end
+
+      def board_from_face(face, bounds, options)
+        width = face['width']
+        height = face['height']
+        horizontal = width >= height
+        thin = [width, height].min
+        {
+          'id' => nil,
+          'kind' => board_kind(face, bounds, horizontal, thin),
+          'orientation' => horizontal ? 'horizontal' : 'vertical',
+          'x0' => face['bbox']['x0'], 'x1' => face['bbox']['x1'],
+          'y0' => face['bbox']['y0'], 'y1' => face['bbox']['y1'],
+          'width' => width, 'height' => height,
+          'thickness' => thin,
+          'depth' => depth_option(options),
+          'handles' => face['handles'],
+          'face' => face['index']
+        }
+      end
+
+      def board_kind(face, bounds, horizontal, thin)
+        if horizontal
+          if thin <= SHELF_MAX_MM
+            'shelf'
+          elsif bounds && near?(face['bbox']['y1'], bounds['y1'])
+            'top'
+          else
+            'rail'
+          end
+        elsif bounds && near?(face['bbox']['x0'], bounds['x0'])
+          'left_side'
+        elsif bounds && near?(face['bbox']['x1'], bounds['x1'])
+          'right_side'
+        else
+          'divider'
+        end
+      end
+
+      # ---- FacadeAnalyzer / OpeningAnalyzer ----------------------------
+
+      # 大面分两类：位于层板堆叠范围内的是开放空间，其余是正面区域。
+      # 正面区域到底是门扇还是封板，需要门板材质/规则确认，这里只标候选。
+      def classify_large(large, boards)
+        shelves = boards.select { |board| board['kind'] == 'shelf' }
+        lowest_shelf = shelves.map { |board| board['y0'] }.min
+        facades = []
+        openings = []
+        large.each do |face|
+          if open_space?(face, shelves, lowest_shelf)
+            openings << region_entry(face, 'open')
+          else
+            facades << region_entry(face, 'facade')
+          end
+        end
+        [facades, openings]
+      end
+
+      def open_space?(face, shelves, lowest_shelf)
+        return false if shelves.empty? || lowest_shelf.nil?
+
+        bbox = face['bbox']
+        shares_shelf = shelves.any? do |shelf|
+          (near?(bbox['y0'], shelf['y1']) || near?(bbox['y1'], shelf['y0'])) &&
+            overlap?(bbox['x0'], bbox['x1'], shelf['x0'], shelf['x1'])
+        end
+        # 最低层板之下的区域是柜门 / 封板，不算开放格。
+        shares_shelf && bbox['y1'] > lowest_shelf + TOLERANCE_MM
+      end
+
+      def region_entry(face, type)
+        {
+          'type' => type,
+          'x0' => face['bbox']['x0'], 'x1' => face['bbox']['x1'],
+          'y0' => face['bbox']['y0'], 'y1' => face['bbox']['y1'],
+          'width' => face['width'], 'height' => face['height'],
+          'area' => face['area'],
+          'handles' => face['handles'],
+          'face' => face['index']
+        }
+      end
+
+      # ---- JointDetector ------------------------------------------------
+
+      # 同一条线上相邻的两块板 = 拼接关系，而不是一块长板。
+      # 竖板按 x 范围分组、横板按 y 范围分组，只把真正相邻（端点相接）的连起来。
+      def detect_joints(boards, segments)
+        assemblies = []
+        assemblies.concat(vertical_assemblies(boards, segments))
+        assemblies.concat(horizontal_assemblies(boards, segments))
+        assemblies
+      end
+
+      def vertical_assemblies(boards, segments)
+        vertical = boards.select { |board| board['orientation'] == 'vertical' }
+        vertical.group_by { |board| [round(board['x0']), round(board['x1'])] }
+                .filter_map do |_range, parts|
+          next if parts.length < 2
+
+          sorted = parts.sort_by { |board| board['y0'] }
+          joints = sorted.each_cons(2).filter_map do |lower, upper|
+            next unless near?(lower['y1'], upper['y0'])
+
+            {
+              'type' => 'edge_to_edge',
+              'axis' => 'y',
+              'position' => round(lower['y1']),
+              'x0' => round(lower['x0']), 'x1' => round(lower['x1']),
+              'parts' => [lower['id'], upper['id']],
+              'handles' => seam_handles(segments, lower['x0'], lower['x1'], lower['y1'], 'horizontal')
+            }
+          end
+          next if joints.empty?
+
+          assembly_entry(sorted, joints, 'vertical')
+        end
+      end
+
+      def horizontal_assemblies(boards, segments)
+        horizontal = boards.select { |board| board['orientation'] == 'horizontal' }
+        horizontal.group_by { |board| [round(board['y0']), round(board['y1'])] }
+                  .filter_map do |_range, parts|
+          next if parts.length < 2
+
+          sorted = parts.sort_by { |board| board['x0'] }
+          joints = sorted.each_cons(2).filter_map do |left, right|
+            next unless near?(left['x1'], right['x0'])
+
+            {
+              'type' => 'edge_to_edge',
+              'axis' => 'x',
+              'position' => round(left['x1']),
+              'y0' => round(left['y0']), 'y1' => round(left['y1']),
+              'parts' => [left['id'], right['id']],
+              'handles' => seam_handles(segments, left['y0'], left['y1'], left['x1'], 'vertical')
+            }
+          end
+          next if joints.empty?
+
+          assembly_entry(sorted, joints, 'horizontal')
+        end
+      end
+
+      def assembly_entry(parts, joints, orientation)
+        first = parts.first
+        role = if orientation == 'vertical'
+                 case first['kind']
+                 when 'right_side' then 'right_side_panel'
+                 when 'left_side' then 'left_side_panel'
+                 else 'side_assembly'
+                 end
+               elsif first['kind'] == 'top'
+                 'top_panel'
+               else
+                 'panel_assembly'
+               end
+        {
+          'role' => role,
+          'orientation' => orientation,
+          'parts' => parts.map { |board| board['id'] },
+          'joints' => joints
+        }
+      end
+
+      # 拼接缝由哪条原始线段支撑（同一条线可能同时是面板分割线）。
+      def seam_handles(segments, a0, a1, position, axis)
+        segments.select do |seg|
+          if axis == 'horizontal'
+            near?(seg[:y1], position) && near?(seg[:y2], position) &&
+              [seg[:x1], seg[:x2]].min <= a0 + TOLERANCE_MM &&
+              [seg[:x1], seg[:x2]].max >= a1 - TOLERANCE_MM
+          else
+            near?(seg[:x1], position) && near?(seg[:x2], position) &&
+              [seg[:y1], seg[:y2]].min <= a0 + TOLERANCE_MM &&
+              [seg[:y1], seg[:y2]].max >= a1 - TOLERANCE_MM
+          end
+        end.map { |seg| seg[:handle] }.compact.uniq.sort
+      end
+
+      # ---- StructuralInference / ParameterResolver ---------------------
+
+      def counts(segments, faces, boards, assemblies, facades, openings)
+        {
+          'segments' => segments.length,
+          'faces' => faces.length,
+          'boards' => boards.length,
+          'shelves' => boards.count { |board| board['kind'] == 'shelf' },
+          'tops' => boards.count { |board| board['kind'] == 'top' },
+          'side_parts' => boards.count { |board| %w[left_side right_side].include?(board['kind']) },
+          'facades' => facades.length,
+          'openings' => openings.length,
+          'assemblies' => assemblies.length,
+          'joints' => assemblies.sum { |assembly| Array(assembly['joints']).length }
+        }
+      end
+
+      def uncertainties(boards, facades, options)
+        items = []
+        facades.each do |facade|
+          items << {
+            'kind' => 'facade',
+            'face' => facade['face'],
+            'reason' => '正面区域：是门扇还是封板，需要门板材质/规则确认'
+          }
+        end
+        boards.each do |board|
+          next unless %w[rail divider].include?(board['kind'])
+
+          items << {
+            'kind' => 'board_role',
+            'board' => board['id'],
+            'reason' => "窄板 #{board['kind']} 的语义（横撑/竖隔板）需要更多图纸信息"
+          }
+        end
+        if depth_option(options).nil?
+          items << {
+            'kind' => 'parameter',
+            'reason' => '未提供柜体深度，ParameterResolver 暂不填 depth'
+          }
+        end
+        items
+      end
+
+      def depth_option(options)
+        value = options[:depth_mm]
+        value = options['depth_mm'] if value.nil?
+        value.nil? ? nil : value.to_f
+      end
+
+      # ---- helpers ------------------------------------------------------
+
+      def near?(a, b)
+        (a.to_f - b.to_f).abs <= TOLERANCE_MM
+      end
+
+      def overlap?(a0, a1, b0, b1)
+        [a0, b0].max <= [a1, b1].min + TOLERANCE_MM
+      end
+
+      def round(value)
+        value.to_f.round(3)
+      end
+    end
+  end
+end

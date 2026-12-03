@@ -430,6 +430,20 @@ Geom::Vector3d.new(origin_x + shift_x, origin_y + shift_y,
   规则 21→22；不带新规则时 42 个来源逐块零差异。新增/扩展
   `test_rule_engine`（remove-board、board-actions）、`test_l2_anchors`
   （conditions、board-actions）。
+- v1.48.0：新增独立的**结构理解引擎** `lib/structural_analyzer.rb`（纯 Ruby，
+  不依赖 SketchUp，不修改 `CabinetBuilder`）。它复用 `LoopFinder` 的端点合并 /
+  T 型交点切分 / 闭合面遍历，再在闭合面之上识别板件、拼接、正面区域和开放空间：
+  1. 窄带（短边 ≤ 80mm、长宽比 ≥ 3）当板件；横带 ≤ 25mm 为层板、贴顶为顶板、
+     竖带贴左右外框为侧板。
+  2. `JointDetector` 识别「同一条线上相邻的两块板」为拼接组件，输出
+     `BoardAssembly`（role / parts / joints）并保留拼接缝的原始 LINE Handle。
+     关键案例：右侧板在几何上连续，但实际是上下两块在 Y=2127 拼接，**不合并**。
+  3. 大面按层板关系分为开放空间与正面区域候选；门扇/封板待门板规则确认，
+     写进 `uncertainties`。
+  4. `parse_dxf` 直接读 DXF 的 `LINE` 实体；`tools/analyze_dxf.rb` 提供离线 CLI。
+  Golden Test 001（19 条 LINE → 17 个闭合面 → 6 块板 / 8 个正面区域 / 3 个开放空间
+  / 1 处拼接）全部通过；新增 `test/test_structural_analyzer.rb`（13 项断言）。
+  本版只做识别与验证，不接管生成；接管前需跑 42 个来源逐板回归。
 
 ## 22. 已确认不做的方向
 

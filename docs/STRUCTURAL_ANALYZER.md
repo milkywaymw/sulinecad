@@ -1,0 +1,148 @@
+# 结构理解引擎（Structural Analyzer v1.0）
+
+把 CAD 正立面线框读成「板件 / 拼接 / 正面区域 / 开放空间」的独立分析模块。
+它**不生成三维柜体**，也不修改 `CabinetBuilder`；先验证理解结果，之后再逐步接管旧的生成判断。
+
+核心动机来自一个真实案例：右侧板在几何上连续，但实际是**上下两块独立板件**在 Y=2127 拼接。
+由此确定五条原则：
+
+1. 几何线条不等于板件；
+2. 闭合面不等于空间；
+3. 连续几何不等于同一块实体板；
+4. 同一条线可以具有不同的结构语义；
+5. 一个逻辑组件可以由多块实际板件拼接组成（BoardAssembly）。
+
+## 位置与依赖
+
+```
+lib/structural_analyzer.rb      结构理解引擎（纯 Ruby，不依赖 SketchUp）
+lib/loop_finder.rb              复用：端点合并、T 型交点切分、平面闭合面遍历
+tools/analyze_dxf.rb            离线 CLI：DXF → 结构报告
+test/test_structural_analyzer.rb Golden Test 001（纯数据，不需要模型）
+```
+
+`LoopFinder.find_faces` 已经解决了「CAD 线条在 T 型交点处未打断」的问题，所以
+`StructuralAnalyzer` 直接复用它得到最小闭合面，再在闭合面之上做板件 / 拼接 / 区域分类。
+
+## 输入
+
+线段数组，单位毫米，正立面坐标：
+
+```ruby
+segments = [
+  { handle: '61', layer: '0', x1: 2050.0, y1: 2840.0, x2: 2050.0, y2: 0.0 },
+  [[0.0, 0.0], [2050.0, 0.0]]   # 也接受纯坐标
+]
+report = Sulinecad::StructuralAnalyzer.analyze(segments, depth_mm: 600)
+```
+
+默认把线框左下角平移到原点（`normalize_origin: true`），输出坐标与正立面坐标一致；
+传 `normalize_origin: false` 保留原始坐标。
+
+DXF 可以直接读（v1.0 只解析 `LINE` 实体）：
+
+```bash
+ruby tools/analyze_dxf.rb plan.dxf
+ruby tools/analyze_dxf.rb plan.dxf --json > report.json
+```
+
+```ruby
+segments = Sulinecad::StructuralAnalyzer.parse_dxf_file('plan.dxf')
+```
+
+## 输出
+
+```json
+{
+  "schema": 1,
+  "units": "mm",
+  "input":   { "segments": 19, "handles": ["61", "..."], "bounds": { "x0": 0, "x1": 2050, "y0": 0, "y1": 2840 } },
+  "normalized": { "vertices": 31, "faces": 17 },
+  "boards": [
+    { "id": "b1", "kind": "right_side", "orientation": "vertical",
+      "x0": 2000, "x1": 2050, "y0": 2127, "y1": 2840,
+      "width": 50, "height": 713, "thickness": 50, "depth": 600,
+      "handles": ["61", "63", "6D", "6F"], "face": 0 }
+  ],
+  "assemblies": [
+    { "role": "right_side_panel", "orientation": "vertical",
+      "parts": ["b2", "b1"],
+      "joints": [
+        { "type": "edge_to_edge", "axis": "y", "position": 2127,
+          "x0": 2000, "x1": 2050, "parts": ["b2", "b1"], "handles": ["6F"] }
+      ] }
+  ],
+  "facades":  [ { "type": "facade", "x0": 0, "x1": 500, "y0": 2127, "y1": 2770, "width": 500, "height": 643, "handles": ["..."] } ],
+  "openings": [ { "type": "open",   "x0": 1500, "x1": 2000, "y0": 780, "y1": 1230, "width": 500, "height": 450, "handles": ["..."] } ],
+  "counts":   { "segments": 19, "faces": 17, "boards": 6, "shelves": 3, "tops": 1,
+                "side_parts": 2, "facades": 8, "openings": 3, "assemblies": 1, "joints": 1 },
+  "uncertainties": [ { "kind": "facade", "face": 3, "reason": "正面区域：是门扇还是封板，需要门板材质/规则确认" } ]
+}
+```
+
+## 判定规则（v1.0）
+
+| 步骤 | 规则 | 代码 |
+| --- | --- | --- |
+| GeometryNormalizer | 合并端点、去重、去零长度 | `normalize` / `dedupe` |
+| TopologyBuilder | T 型交点切分 + 半边遍历闭合面 | `LoopFinder.find_faces` |
+| BoardExtractor | 短边 ≤ 80mm、长宽比 ≥ 3、长边 ≥ 100mm 的闭合面当板件 | `board_face?` |
+| 板件分类 | 横带厚 ≤ 25mm → 层板；贴顶 → 顶板；竖带贴左右外框 → 侧板 | `board_kind` |
+| OpeningAnalyzer | 大面与层板共享水平边、且不在最低层板之下 → 开放空间 | `open_space?` |
+| FacadeAnalyzer | 其余大面 → 正面区域候选（门扇/封板待定） | `classify_large` |
+| JointDetector | 同 x 范围相邻的竖板 / 同 y 范围相邻的横板 → 拼接组件 | `detect_joints` |
+| ParameterResolver | 补 `depth`（来自 `depth_mm`），缺失项进 `uncertainties` | `depth_option` |
+| StructuralInference | 汇总统计、歧义项、保留 Handle 证据 | `counts` / `uncertainties` |
+
+板件坐标是**正立面投影**，不包含柜体深度；`depth` 由参数补充。
+侧板的「厚度」是正立面可见宽度（本例 50mm），不是板厚。
+
+### 为什么能区分「开放格」和「门板」
+
+纯正立面无法判断一个大面到底有没有门，所以 v1.0 只做**候选分类**：
+
+- 与层板共享水平边、且位于最低层板之上的大面 → 开放空间；
+- 其余大面 → 正面区域，并在 `uncertainties` 里注明「是否门扇需门板规则确认」。
+
+这是保守做法：宁可把门板标成「待确认」，也不擅自决定。
+
+## Golden Test 001
+
+**四开间衣柜 + 右侧三层开放格 + 拼接侧板**（19 条原始 LINE）。
+
+| 检查项 | 期望 | 结果 |
+| --- | --- | --- |
+| 原始 LINE 实体 | 19 | ✅ 19 |
+| 归一化闭合面 | 17 | ✅ 17 |
+| 18mm 层板 | 3 | ✅ 3（500×18） |
+| 2000×70 顶板 | 1 | ✅ 1 |
+| 右侧上、下独立板件 | 2 | ✅ 2（713 / 2127） |
+| Y=2127 拼接位置 | 1 | ✅ 1（Handle `6F`） |
+| 不合并上下侧板 | 是 | ✅ 是 |
+| 正面区域 | 8 | ✅ 8 |
+| 开放空间 | 3 | ✅ 3（净高 427.79 / 433.21 / 450） |
+| 保留 LINE Handle | 是 | ✅ 板件、区域、拼接缝都带 Handle |
+
+```bash
+ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_test_result'
+# PASS segments | PASS faces | PASS shelves | PASS top | PASS side-parts | PASS joint |
+# PASS not-merged | PASS facades | PASS openings | PASS handles | PASS no-false-joint |
+# PASS dxf | PASS normalize-origin
+```
+
+反例也覆盖了：没有拼接缝的侧板仍是 **1 块**，不会凭空拆成两块（`PASS no-false-joint`）。
+
+## 当前局限
+
+- 只解析 DXF 的 `LINE`，不支持 `LWPOLYLINE` / `POLYLINE` / 圆弧 / 块参照；
+- 板件判定依赖正立面窄带启发式，斜线、异形板、非常规比例需要更多规则；
+- 「开放空间 vs 门板」只按层板关系推断，最终仍需门板材质/规则确认；
+- 拼接只识别「同一条线上相邻」，不判断对接/搭接/连接件等工艺；
+- 尚未接入 `CabinetBuilder`，也不参与现有生成。
+
+## 下一步
+
+1. 用更多真实图纸扩充 Golden Test，覆盖异形、斜线、多列拼接；
+2. 把 `JointDetector` 的结论接进生成端：拼接侧板按两块板生成，而不是一块；
+3. 增加调试预览模式（蓝=板件、橙=拼接、白=正面、绿=开放、红=歧义）；
+4. 逐步接管旧判断，接管前必须跑现有 42 个来源的逐板回归。
