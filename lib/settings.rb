@@ -31,6 +31,9 @@ module Sulinecad
       # 同层横板被竖隔板切成两段时合并为一块连续板；并排多柜同高度搁板
       # 不该连成一块时设为 false。
       'merge_continuous_shelves' => true,
+      # M3-1：让生成端读取结构图的拼接结论（侧板拼接 / 顶板分段）。
+      # 默认关闭；打开后也只接管能定位到拼接边的板件，其它仍走原规则。
+      'use_structural_graph' => false,
       'cache_dir' => ''
     }.freeze
 

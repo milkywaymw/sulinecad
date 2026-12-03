@@ -92,6 +92,7 @@ module Sulinecad
           <div class="row"><input id="use_cases" type="checkbox" #{settings['use_cases'] ? 'checked' : ''}><label for="use_cases">优先使用案例库（命中时跳过规则推断）</label></div>
           <div class="row"><input id="door_from_duplicate_lines" type="checkbox" #{settings['door_from_duplicate_lines'] ? 'checked' : ''}><label for="door_from_duplicate_lines">重复画的闭合矩形视为门（关闭则只按开间推断）</label></div>
           <div class="row"><input id="merge_continuous_shelves" type="checkbox" #{settings['merge_continuous_shelves'] ? 'checked' : ''}><label for="merge_continuous_shelves">竖隔板切段的同层横板合并为一块连续板</label></div>
+          <div class="row"><input id="use_structural_graph" type="checkbox" #{settings['use_structural_graph'] ? 'checked' : ''}><label for="use_structural_graph">按结构图拼接结论拆板（实验，M3-1）</label></div>
           <div class="row"><input id="auto_reload" type="checkbox" #{settings['auto_reload'] ? 'checked' : ''}><label for="auto_reload">源码变化时自动热重载（开发用）</label></div>
           <label>最小单元格边长（mm）</label>
           <input id="min_dimension_mm" type="number" min="0" value="#{value.call('min_dimension_mm')}">
@@ -118,6 +119,7 @@ module Sulinecad
                 use_cases: q('use_cases').checked,
                 door_from_duplicate_lines: q('door_from_duplicate_lines').checked,
                 merge_continuous_shelves: q('merge_continuous_shelves').checked,
+                use_structural_graph: q('use_structural_graph').checked,
                 auto_reload: q('auto_reload').checked,
                 min_dimension_mm: parseFloat(q('min_dimension_mm').value),
                 min_area_m2: parseFloat(q('min_area_m2').value)

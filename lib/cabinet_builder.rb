@@ -4,6 +4,7 @@ require 'time'
 require_relative 'threshold_learner'
 require_relative 'generation_trace'
 require_relative 'rule_engine'
+require_relative 'graph_generation'
 
 module Sulinecad
   # 按用户人工纠正的理想对象构造柜体，按线框特征自动切换三种样式：
@@ -66,6 +67,10 @@ module Sulinecad
                      "#{(outer_height * MM_PER_INCH).round(1)}mm")
       end
 
+      # M3-1：开关打开时，先把线框交给结构分析，取得拼接缝位置 / 顶板分段。
+      # 默认关闭；分析失败或图纸过大时返回 nil，生成端完全走原逻辑。
+      graph = use_structural_graph?(settings) ? graph_directives_for(segments, settings) : nil
+
       # 左右边线面：贴外框、窄竖条；宽度直接取 CAD 实际距离。
       # 贯穿横线可能把侧边线切成多段（如水框 Y=2100），此时侧板也按段生成。
       left_strips = faces.select do |face|
@@ -88,6 +93,20 @@ module Sulinecad
         span_x(face) >= outer_width * Sulinecad::ThresholdLearner.get('wide_ratio') && max_y(face) >= outer_y1 - tol
       end.max_by { |face| min_y(face) }
       top_bottom = top_strip ? min_y(top_strip) : outer_y1
+
+      # 顶板沿 X 拼成几段时，任何单段都可能不到通宽阈值，原来的「整块顶板」
+      # 识别会漏掉，顶带会被当成开间生成格子薄板。图里给了每段真实范围，
+      # 这里按段生成结构板，并让分段线成为顶带下沿。
+      graph_top_parts = nil
+      if graph && Array(graph['top_parts']).length >= 2
+        graph_top_parts = Array(graph['top_parts']).map do |part|
+          {
+            x0: part['x0'].to_f / MM_PER_INCH, x1: part['x1'].to_f / MM_PER_INCH,
+            y0: part['y0'].to_f / MM_PER_INCH, y1: part['y1'].to_f / MM_PER_INCH
+          }
+        end
+        top_bottom = graph_top_parts.map { |part| part[:y0] }.min
+      end
 
       # 面数据会把局部双横线合并进大面，横板只能从原始线段识别。
       horizontal_lines = []
@@ -166,6 +185,9 @@ module Sulinecad
           !left_strips.include?(face) && !right_strips.include?(face) &&
           span_x(face) < outer_width * Sulinecad::ThresholdLearner.get('full_ratio')
       end.sort_by { |face| [min_y(face), min_x(face)] }
+
+      # 顶带已按拼接段生成结构板，不能再当开间补格子薄板。
+      bays = bays.reject { |face| min_y(face) >= top_bottom - tol } if graph_top_parts
 
       # 无内部竖向分隔的单开间：内部横线即为底板位置，前侧补见光板。
       has_internal_dividers = bays.length > 1 ||
@@ -253,6 +275,23 @@ module Sulinecad
       end
       left_segments = segments_for.call(left_strips)
       right_segments = segments_for.call(right_strips)
+
+      # 图里的侧板拼接缝可能不止通宽线（例如缝只跨侧板宽度），
+      # 用图结论补充分段；与已有边界重合的位置由 split_segments 自动去重。
+      if graph
+        left_splits = Array(graph.dig('side_splits', 'left')).map { |value| value / MM_PER_INCH }
+        right_splits = Array(graph.dig('side_splits', 'right')).map { |value| value / MM_PER_INCH }
+        left_segments = GraphGeneration.split_segments(left_segments, left_splits, tol: tol)
+        right_segments = GraphGeneration.split_segments(right_segments, right_splits, tol: tol)
+        Sulinecad::GenerationTrace.decision('use_structural_graph', {
+          'left_splits_mm' => Array(graph.dig('side_splits', 'left')).map { |v| v.round(1) },
+          'right_splits_mm' => Array(graph.dig('side_splits', 'right')).map { |v| v.round(1) },
+          'left_segments_mm' => left_segments.map { |z0, z1| [(z0 * MM_PER_INCH).round(1), (z1 * MM_PER_INCH).round(1)] },
+          'right_segments_mm' => right_segments.map { |z0, z1| [(z0 * MM_PER_INCH).round(1), (z1 * MM_PER_INCH).round(1)] },
+          'top_parts' => graph_top_parts ? graph_top_parts.length : 0,
+          'evidence' => graph['evidence']
+        })
+      end
 
       # 一侧内边线止于底横线、另一侧通到顶横板下沿时，短板按长板处理：
       # 延伸到顶横板下沿，并从前面饰条之后开始（书桌 2026-12-02 纠正）。
@@ -366,12 +405,46 @@ module Sulinecad
       )
       rule_anchors['top_board_x0'] = tx0
       rule_anchors['top_board_x1'] = tx1
-      Sulinecad::RuleEngine.boards(
-        rule_features, rule_anchors,
-        ids: %w[top_trim_wide top_board_wide top_board_normal]
-      ).each do |spec|
-        add_box(entities, spec['x0'], spec['x1'], spec['y0'], spec['y1'],
-                spec['z0'], spec['z1'], spec['name'])
+      if graph_top_parts
+        # 顶板由多段拼接：每段单独生成结构板，不再套用「一整块顶板」规则。
+        top_trace_start = Sulinecad::GenerationTrace.board_count
+        graph_top_parts.each do |part|
+          if wide_top
+            add_box(entities, part[:x0], part[:x1], outer_y0, thickness_in,
+                    top_bottom, outer_y1, '前饰条')
+            add_box(entities, part[:x0], part[:x1], thickness_in, depth_in,
+                    top_bottom, top_bottom + thickness_in, '横向板')
+          else
+            add_box(entities, part[:x0], part[:x1], outer_y0, depth_in,
+                    top_bottom, outer_y1, '横向板')
+          end
+        end
+        if Sulinecad::GenerationTrace.active?
+          Sulinecad::GenerationTrace.rule(
+            'top_panel_graph_split',
+            '顶板沿 X 方向由多段拼接，按结构图的拼接组件逐段生成。',
+            values: {
+              'parts' => graph_top_parts.length,
+              'wide_top' => wide_top,
+              'top_bottom_mm' => (top_bottom * MM_PER_INCH).round(2)
+            },
+            refs: {
+              'part_ranges_mm' => graph_top_parts.map do |part|
+                [(part[:x0] * MM_PER_INCH).round(2), (part[:x1] * MM_PER_INCH).round(2)]
+              end,
+              'joints' => Array(graph.dig('evidence', 'top', 'joints'))
+            },
+            board_range: [top_trace_start, Sulinecad::GenerationTrace.board_count - 1]
+          )
+        end
+      else
+        Sulinecad::RuleEngine.boards(
+          rule_features, rule_anchors,
+          ids: %w[top_trim_wide top_board_wide top_board_normal]
+        ).each do |spec|
+          add_box(entities, spec['x0'], spec['x1'], spec['y0'], spec['y1'],
+                  spec['z0'], spec['z1'], spec['name'])
+        end
       end
 
       # 上下端带对称时，底部带做下前饰条（落地柜不需要底板）。判定与几何都在规则表里。
@@ -1142,6 +1215,58 @@ module Sulinecad
     def self.merge_shelves?(settings)
       value = settings['merge_continuous_shelves']
       value.nil? ? true : value != false
+    end
+
+    # 结构图接管生成的总开关，默认关闭。关闭时生成路径与旧版完全一致。
+    def self.use_structural_graph?(settings)
+      settings['use_structural_graph'] == true
+    end
+
+    # 结构分析对超大图纸可能很慢，超过上限时跳过，避免放置柜体时卡住。
+    GRAPH_MAX_SEGMENTS = 1500
+
+    # 开关打开时把线框交给结构分析，返回归一化到 (0,0) 的拆板指令。
+    # 任何异常都退回 nil，让生成端走原有逻辑，不影响出图。
+    def self.graph_directives_for(segments, settings)
+      return nil if segments.nil? || segments.length < 4
+      if segments.length > GRAPH_MAX_SEGMENTS
+        DebugLog.log("graph directives skipped: segments=#{segments.length} > #{GRAPH_MAX_SEGMENTS}")
+        return nil
+      end
+
+      mm = segments.map do |a, b|
+        [[a[0] * MM_PER_INCH, a[1] * MM_PER_INCH], [b[0] * MM_PER_INCH, b[1] * MM_PER_INCH]]
+      end
+      report = StructuralAnalyzer.analyze(mm, depth_mm: settings['depth_mm'].to_f)
+      directives = GraphGeneration.directives(report)
+      # 分析端按线段最小角归一化，生成端按闭合面最小角归一化。两者通常一致，
+      # 但悬空标注线会让原点不同，这里统一减掉分析端原点。
+      bounds = report.dig('input', 'bounds') || {}
+      shift = [bounds['x0'].to_f, bounds['y0'].to_f]
+      shift_directives(directives, shift[0], shift[1])
+    rescue StandardError => e
+      DebugLog.log("graph directives failed: #{e.class}: #{e.message}")
+      nil
+    end
+
+    def self.shift_directives(directives, dx, dy)
+      shifted = {
+        'side_splits' => {
+          'left' => Array(directives['side_splits']['left']).map { |value| value - dy },
+          'right' => Array(directives['side_splits']['right']).map { |value| value - dy }
+        },
+        'top_parts' => nil,
+        'evidence' => directives['evidence']
+      }
+      if directives['top_parts']
+        shifted['top_parts'] = directives['top_parts'].map do |part|
+          {
+            'x0' => part['x0'] - dx, 'x1' => part['x1'] - dx,
+            'y0' => part['y0'] - dy, 'y1' => part['y1'] - dy
+          }
+        end
+      end
+      shifted
     end
   end
 end

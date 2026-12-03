@@ -108,8 +108,12 @@ report = Sulinecad::StructuralAnalyzer.analyze(segments, depth_mm: 600)
 v1.56.0 起报告带 `graph`：节点是板件 / 正面区域 / 开放空间 / 拼接组件，
 关系是接触 / 拼接 / 围合 / 拼接成员 / 包含，可查询邻居、连通块，以及一个空间的
 四边分别由哪些板、哪些 CAD 线围成。v1.56.1 把「外框套内框」的外层环面标为
-容器面（`containers`），不再和内部区域重复计面积。结构图只描述关系，不接管生成；
-下一步见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
+容器面（`containers`），不再和内部区域重复计面积。
+
+v1.57.0 起生成端可以选择读结构图的拼接结论（设置项 `use_structural_graph`，
+**默认关闭**）：侧板上下拼接按图里的缝分段，顶板沿 X 拼成多段时按段生成结构板，
+不再只认通宽横线。每块被拆的板都保留拼接边与 Handle 证据；关闭开关即完全回退
+旧逻辑。路线图见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
 
 闭合面遍历用均匀网格索引，密集图纸也能秒级完成：2919 条边的整图 0.9s，
 2 万条边的合成网格 0.8s。
@@ -167,6 +171,7 @@ sulinecad.rb              入口：注册菜单、加载模块
 lib/loop_finder.rb        从边线识别闭合环
 lib/structural_analyzer.rb 结构理解：板件 / 拼接 / 正面区域 / 开放空间（纯数据）
 lib/structural_graph.rb   结构图：板件 / 区域 / 拼接组件的接触、拼接、围合、包含关系（纯数据）
+lib/graph_generation.rb   结构图 → 生成端拆板指令：侧板分段 / 顶板分段（纯数据）
 lib/structure_preview_tool.rb 结构理解结果的只读视口预览
 lib/structure_cross_check.rb 分析结论 ↔ 生成板件的侧板拼接交叉验证（纯数据）
 lib/structure_cross_check_runner.rb 在模型里批量跑交叉验证（临时生成后删除）

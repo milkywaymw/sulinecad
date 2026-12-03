@@ -17,10 +17,12 @@
 ```
 lib/structural_analyzer.rb      结构理解引擎（纯 Ruby，不依赖 SketchUp）
 lib/structural_graph.rb         结构图：接触 / 拼接 / 围合 / 包含（纯数据）
+lib/graph_generation.rb         结构图 → 生成端拆板指令（纯数据）
 lib/loop_finder.rb              复用：端点合并、T 型交点切分、平面闭合面遍历
 tools/analyze_dxf.rb            离线 CLI：DXF → 结构报告
 test/test_structural_analyzer.rb Golden Test 001（纯数据，不需要模型）
 test/test_structural_graph.rb   结构图测试（纯数据，不需要模型）
+test/test_graph_generation.rb   拆板指令翻译测试（纯数据，不需要模型）
 ```
 
 `LoopFinder.find_faces` 已经解决了「CAD 线条在 T 型交点处未打断」的问题，所以
@@ -298,6 +300,9 @@ ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_t
 # PASS door-layer | PASS facade-uncertain | PASS board-layer | PASS swing-annotation |
 # PASS continuous-shelf | PASS continuous-zero-split | PASS merge-toggle | PASS wide-side |
 # PASS entity-evidence | PASS structural-graph | PASS container-face
+
+ruby -e 'load "test/test_graph_generation.rb"; puts $su_graph_generation_test_result'
+# PASS side-splits | PASS top-parts | PASS split-segments | PASS dedupe | PASS empty
 ```
 
 反例也覆盖了：没有拼接缝的侧板仍是 **1 块**，不会凭空拆成两块（`PASS no-false-joint`）。
@@ -327,9 +332,7 @@ ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_t
 
 真正的差距在更一般的拼接：生成端目前只按 `full_width_splits` 拆，遇到「不是通宽线、
 但两块板确实拼接」的情况还需要 `BoardAssembly` 来补。接管前先做交叉验证，避免
-「分析对了、生成却改了别的」。
-
-**已接入的一条（v1.53.0）**：连续层板。`CabinetBuilder` 在 `local_strips` 阶段调用
+「分析对了、生成却改了别的」。**已接入的一条（v1.53.0）**：连续层板。`CabinetBuilder` 在 `local_strips` 阶段调用
 `merge_continuous_strips`，把同一 y 范围、从左到右相邻的两段横板合并成一段：
 
 ```text
@@ -341,7 +344,31 @@ CAD：  [0 .. 491] 18mm竖隔板 [509 .. 1000]
 两段直接相接（零厚度分割线）同样合并；间隔更大、不同层、两段重叠都不合并。
 设置项 `merge_continuous_shelves` 默认开启。
 42 个真实来源 A/B 对比 **0 处变化**（现有图纸没有这种切段横板）。
-其余结构结论仍只做识别与验证，不接管生成。
+其余结构结论默认仍只做识别与验证，不接管生成。
+
+**第二条（v1.57.0，M3-1，默认关闭）**：拼接组件 → 生成端拆板。
+新增 `lib/graph_generation.rb`，只翻译两类能稳定定位的拼接：
+
+| 分析端 | 生成端 | 说明 |
+| --- | --- | --- |
+| `left/right_side_panel` 的 `y` 拼接 | 侧板分段 | 缝不再要求是通宽横线 |
+| `top_panel` 的 `x` 拼接 | 顶板分段 | 每段都按结构板生成 |
+
+`split_segments` 把拼接位置并进已有分段：已经存在的边界（容差 0.6mm）不会重复切，
+所以同一块板不会被 `full_width_splits` 和拼接缝各拆一次。
+
+入口是设置项 `use_structural_graph`（默认 `false`，设置面板可勾选）：
+
+- 关闭时 `CabinetBuilder` 完全走旧路径，逐板结果不变；
+- 打开后侧板分段读图里的拼接边；顶板沿 X 拼成多段时按段生成结构板，
+  不再把顶带误生成成格子薄板；
+- 分析失败或线段超过 1500 条时自动跳过，回退旧逻辑；
+- 每块被拆的板在 `GenerationTrace` 里记录拼接边位置、Handle 与分段范围。
+
+105 个真实来源逐板 A/B（排除 2 张整图）**0 变化 / 0 异常**；开关打开对普通柜体
+只增加约 20ms（结构分析）。测试：`test/test_graph_generation.rb`（5 项，纯数据）、
+`test/test_graph_split.rb`（3 项，SketchUp）。逐板 A/B 脚本：
+`tools/structural_graph_ab.rb`。
 
 ## 交叉验证（分析 vs 生成）
 
@@ -397,7 +424,8 @@ ruby -e 'load "test/test_structure_cross_check.rb"; puts $su_structure_cross_che
 - 板件判定依赖正立面窄带启发式，斜线、异形板、非常规比例需要更多规则；
 - 「开放空间 vs 门板」只按层板关系推断，最终仍需门板材质/规则确认；
 - 拼接只识别「同一条线上相邻」，不判断对接/搭接/连接件等工艺；
-- 只有「连续层板」这一条已接入 `CabinetBuilder`（v1.53.0），其余结构结论仍不接管生成；
+- 只有「连续层板」默认接入 `CabinetBuilder`（v1.53.0）；拼接拆板（v1.57.0）需打开
+  `use_structural_graph` 实验开关，其余结构结论仍不接管生成；
 - 竖隔板本身目前不会单独生成板件（只在门板/开放格交界处补 `见光板`），
   连续层板跨过的是图中画的隔板位置；
 - 生成端的侧板固定按 18mm 板厚出板，不还原 CAD 里加宽到 150mm 的收口面板

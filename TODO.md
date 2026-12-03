@@ -557,6 +557,22 @@ Geom::Vector3d.new(origin_x + shift_x, origin_y + shift_y,
   **0 个来源触发容器面**，说明现有图纸的外框都被内部分割线打断；Golden 001 仍
   8 正面 / 3 开放 / 0 容器。Golden 扩到 26 项（`container-face`），
   `test_structural_graph.rb` 的 `containment` 改为验证容器节点与回退开关。
+- v1.57.0：**M3-1 结构图接管拆板（默认关闭）**。新增 `lib/graph_generation.rb`，
+  把结构分析的拼接组件翻译成生成端拆板指令：侧板上下拼接 → 左右分段位置；
+  顶板沿 X 拼接 → 每段真实范围。`CabinetBuilder` 在 `use_structural_graph` 打开时
+  读取这些指令：
+  1) 侧板缝不再只认通宽横线，按图里的拼接边补充分段；与已有边界重合的位置自动
+     去重，同一块板不会被通宽线和拼接缝各拆一次。
+  2) 顶板被竖缝拼成几段时，任何单段都可能不到通宽阈值，旧版会把顶带当开间生成
+     格子薄板；现在按段生成结构板（宽顶带仍是前饰条 + 后层结构板），顶带不再
+     补薄板。
+  3) 每块被拆的板在 `GenerationTrace` 里记录拼接边位置与 Handle，能定位到证据。
+  开关默认关闭（设置面板 / `sulinecad_settings.json`），关闭时生成路径与旧版
+  完全一致；分析失败或线段超过 1500 条时自动跳过并回退。新增
+  `test/test_graph_generation.rb`（5 项，纯数据）与 `test/test_graph_split.rb`
+  （SketchUp：顶板拼接 / 侧板拼接 / 金标准开关一致，3 项）。105 个真实来源逐板
+  A/B（排除 2 张整图）**0 个变化 / 0 异常**，开关打开对普通柜体只增加约 20ms
+  （结构分析）。
 
 ## 22. 已确认不做的方向
 
