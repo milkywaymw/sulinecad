@@ -84,6 +84,8 @@ module Sulinecad
           }
         }
         sample['capture'] = report['capture'] if report['capture']
+        snapshot = snapshot_from(report)
+        sample['snapshot'] = snapshot if snapshot
 
         if existing
           data['samples'][data['samples'].index(existing)] = sample
@@ -122,6 +124,52 @@ module Sulinecad
           'height_mm' => (zs.max - zs.min).round(2),
           'thickness_mm' => (settings['board_thickness_mm'] || 18.0).to_f
         }
+      end
+
+      # 样本自带完整快照：源线框、生成/纠正后的板件、关键设置。
+      # 有了它，纠正样本可以离线复算和回归，不依赖当时的模型或报告文件。
+      SNAPSHOT_SETTINGS = %w[
+        depth_mm board_thickness_mm thin_panel_material body_material
+        use_cases tolerance_mm
+      ].freeze
+
+      def snapshot_from(report)
+        wireframe = report['wireframe']
+        cabinets = report['cabinets']
+        return nil unless wireframe.is_a?(Hash) || cabinets.is_a?(Hash)
+
+        {
+          'wireframe' => {
+            'segments_mm' => Array(wireframe && wireframe['segments_mm']),
+            'faces_mm' => Array(wireframe && wireframe['faces_mm'])
+          },
+          'boards' => {
+            'generated' => compact_boards(cabinets && cabinets.dig('generated', 'boards')),
+            'corrected' => compact_boards(cabinets && cabinets.dig('corrected', 'boards'))
+          },
+          'settings' => snapshot_settings(report['settings'])
+        }
+      end
+
+      def compact_boards(boards)
+        Array(boards).filter_map do |board|
+          next unless board.is_a?(Hash)
+
+          compact = { 'name' => board['name'].to_s, 'material' => board['material'].to_s }
+          compact['board_id'] = board['board_id'] unless board['board_id'].nil?
+          %w[x0 y0 z0 x1 y1 z1].each do |face|
+            compact[face] = board[face].to_f.round(2) unless board[face].nil?
+          end
+          compact
+        end
+      end
+
+      def snapshot_settings(settings)
+        return {} unless settings.is_a?(Hash)
+
+        SNAPSHOT_SETTINGS.each_with_object({}) do |key, out|
+          out[key] = settings[key] unless settings[key].nil?
+        end
       end
 
       def change_entry(entry, trace)

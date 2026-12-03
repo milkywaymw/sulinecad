@@ -393,6 +393,17 @@ ruby tools/import_corrections.rb --force --apply  # 连老报告也导入（风�
 实现是纯数据的 `lib/rule_validator.rb`，不依赖 SketchUp，可放进 CI。
 只比板件数量不够，所以这里逐块比坐标，位置差 0.01mm 也会报出来。
 
+### 9.10 纠正样本快照（v1.46.2）
+
+L2 样本除差异外，还保存一份完整快照 `snapshot`：
+
+- `wireframe`：源线框的线段与闭合面（毫米）
+- `boards`：生成后与纠正后的板件清单（名称、材质、六个面）
+- `settings`：深度、板厚、材质、容差、`use_cases` 等关键设置
+
+这样纠正样本可以离线复算、复现和回归，不依赖当时的模型文件或报告文件；
+也是后续「自动试算 + 独立验证样本」的输入。
+
 ## 10. 已知限制
 
 - 仅支持 Windows 版 SketchUp（剪贴板读取依赖 Win32 API）。

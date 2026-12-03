@@ -62,6 +62,36 @@ module L2AnchorsTest
       assert(fallback_candidate['note'].include?('人工'), '固定值候选未提示人工复核')
       results << 'PASS fixed-fallback'
 
+      # 样本自带快照：源线框 + 生成/纠正板件 + 关键设置，便于离线复算和回归
+      write_samples(temp, [])
+      report = {
+        'version' => 'test',
+        'source' => { 'name' => 'snap.dwg', 'signature' => 'snap-sig' },
+        'settings' => {
+          'depth_mm' => 350.0, 'board_thickness_mm' => 18.0,
+          'thin_panel_material' => '浅灰', 'body_material' => 'default',
+          'use_cases' => true, 'tolerance_mm' => 0.025, 'unrelated' => 1
+        },
+        'wireframe' => {
+          'segments_mm' => [[[0.0, 0.0], [1000.0, 0.0]]],
+          'faces_mm' => [[[0.0, 0.0], [1000.0, 0.0], [1000.0, 2000.0], [0.0, 2000.0]]]
+        },
+        'cabinets' => {
+          'generated' => { 'boards' => [board_hash] },
+          'corrected' => { 'boards' => [board_hash] }
+        },
+        'diff' => []
+      }
+      imported = Sulinecad::L2Trainer.import(report, {})
+      snapshot = imported['snapshot']
+      assert(snapshot && snapshot['wireframe']['segments_mm'].length == 1, '快照未保存源线框')
+      assert(snapshot['boards']['generated'].first['name'] == '右侧板', '快照未保存生成板件')
+      assert(snapshot['boards']['corrected'].first['z1'] == 2000.0, '快照未保存纠正板件')
+      assert(snapshot['settings'].keys.sort == %w[board_thickness_mm body_material depth_mm
+                                                  thin_panel_material tolerance_mm use_cases].sort,
+             "设置快照错误：#{snapshot['settings'].keys.inspect}")
+      results << 'PASS snapshot'
+
       results.join(' | ')
     ensure
       Sulinecad::L2Trainer.path = old_path
@@ -72,6 +102,12 @@ module L2AnchorsTest
   def self.write_samples(path, samples)
     File.write(path, JSON.pretty_generate({ 'schema' => 1, 'samples' => samples }),
                encoding: 'UTF-8')
+  end
+
+  def self.board_hash
+    { 'name' => '右侧板', 'material' => 'default',
+      'x0' => 982.0, 'y0' => 0.0, 'z0' => 0.0,
+      'x1' => 1000.0, 'y1' => 350.0, 'z1' => 2000.0 }
   end
 
   def self.sample(height, before_z1, after_z1)

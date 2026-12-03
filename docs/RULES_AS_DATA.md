@@ -112,6 +112,9 @@ ruby tools/rule_proposals.rb
 审核流程：确认字段与选择器 → 复制到 `sulinecad_rules.json` → 置 `enabled: true`
 → 跑下面的回归验证。
 
+每个 L2 样本还带 `snapshot`（源线框、生成/纠正后的板件、关键设置），所以候选可以
+离线复算，不依赖当时的模型或报告文件。
+
 ### 自动待审文件
 
 `L2Trainer.learn` 完成后会调用 `RuleEngine.auto_review`：只保留 **≥3 个样本、
