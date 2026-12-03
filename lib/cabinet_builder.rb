@@ -726,9 +726,19 @@ module Sulinecad
           end
         end
 
-        # 单条局部横线正好压在门板行上沿、上方是开放格时，补一块承托板
-        # （顶柜 2026-12-02 纠正：760 线以下是小门，上面是开放搁板）。
+        # 单条局部横线压在门板行上沿、上方还有开间时，先判断门板究竟在哪一行：
+        # - 上方开间本身就是完整门板行（顶到柜顶 / 通宽分界 / 横板）→ 门板在上方，
+        #   下方这一格是开放壁龛：撤掉它误判的前层薄板，中段壁龛再补可见承托板
+        #   （16-05-43 酒柜：1516..1766 开放格 + 1766..1784 见光板）。
+        # - 上方只是被单线继续分格的开放搁板（顶沿仍是一条局部单线）→ 门板留在下方
+        #   （顶柜 2026-12-02：760 线以下是小门，上面是开放搁板）。
         strip_lines = local_strips.flat_map { |strip| [strip[:y0], strip[:y1]] }
+        door_row_top = lambda do |face|
+          row_top = [max_y(face), top_bottom].min
+          (row_top - top_bottom).abs <= tol ||
+            full_width_splits.any? { |split| (split - row_top).abs <= tol } ||
+            horizontal_strips.any? { |strip| (strip[:y1] - row_top).abs <= tol }
+        end
         door_bays.each do |door_face|
           top = max_y(door_face)
           next if (top - top_bottom).abs <= tol
@@ -740,19 +750,40 @@ module Sulinecad
           width = line[:x1] - line[:x0]
           next unless width > thickness_in && width < outer_width * Sulinecad::ThresholdLearner.get('full_ratio')
           next if strip_lines.any? { |y| (y - top).abs <= tol }
-          above = open_bays.any? do |face|
+          above = open_bays.select do |face|
             (min_y(face) - top).abs <= tol &&
               min_x(face) <= max_x(door_face) + tol &&
               max_x(face) >= min_x(door_face) - tol
           end
-          next unless above
-          # 纠正：这根单线是门板分界，上方开间应补前层门板，而不是后层承托板。
-          # （A_Ccff9a4d1.dwg：原后层承托板 50,18,632→前层门板 50,0,650）
-          open_bays.select do |face|
-            (min_y(face) - top).abs <= tol &&
-              min_x(face) <= max_x(door_face) + tol &&
-              max_x(face) >= min_x(door_face) - tol
-          end.each do |face|
+          next if above.empty?
+
+          unless above.all? { |face| door_row_top.call(face) }
+            # 上方仍是开放搁板行（顶沿还是局部单线）：门板留在下方，
+            # 只在这条线的下沿补承托板（顶柜 2026-12-02）。
+            add_box(entities, min_x(door_face), max_x(door_face),
+                    thickness_in, depth_in - thickness_in,
+                    top - thickness_in, top, '')
+            next
+          end
+
+          # 门板在上方：撤掉下方这一格误判的前层薄板。
+          panel = entities.grep(Sketchup::Group).find do |group|
+            next false unless group.name.to_s == '格子薄板'
+            bounds = group.bounds
+            (bounds.min.x - min_x(door_face)).abs <= tol &&
+              (bounds.max.x - max_x(door_face)).abs <= tol &&
+              (bounds.min.z - min_y(door_face)).abs <= tol &&
+              (bounds.max.z - [max_y(door_face), top_bottom].min).abs <= tol
+          end
+          panel.erase! if panel
+          # 壁龛悬在中段（不贴柜底）时，它顶面需要可见承托板；底排不补。
+          if (min_y(door_face) - outer_y0).abs > tol
+            add_box(entities, min_x(door_face), max_x(door_face),
+                    thickness_in, depth_in - thickness_in,
+                    top, top + thickness_in, '见光板')
+          end
+          # 上方开间补前层门板。
+          above.each do |face|
             add_box(entities, min_x(face), max_x(face), outer_y0, thickness_in,
                     min_y(face), [max_y(face), top_bottom].min, '', thin_material)
           end

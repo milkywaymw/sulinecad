@@ -283,6 +283,11 @@ ruby -e 'load "test/test_structure_cross_check.rb"; puts $su_structure_cross_che
 来源按 `CadSource` 标记识别（兼容旧 `.dwg` 名称），边数按递归统计，
 改名后的块和只有嵌套线框的根组件不会被漏掉。
 
+来源身份证据（v1.55.0）：`LoopFinder.collect_edges` 可同步收集每条 SketchUp 边的
+`persistent_id`，报告在 `input` / `boards` / `facades` / `assemblies` / `joints`
+里输出 `entity_ids`。它与 DXF 的 `handles` 分开保存，不互相冒充；纯数据测试
+`test/test_structural_analyzer.rb` 共 24 项（新增 `entity-evidence`）。
+
 ## 当前局限
 
 - 只解析 DXF 的 `LINE`，不支持 `LWPOLYLINE` / `POLYLINE` / 圆弧 / 块参照；

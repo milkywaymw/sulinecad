@@ -22,16 +22,18 @@ module SulinecadNicheTest
   def run
     split = build_case(split_side_segments)
     niche = build_case(niche_segments)
+    split_niche = build_case(split_niche_segments)
     stacked = build_case(stacked_segments)
     short = build_case(short_door_segments)
     begin
       check_split_door_bottom(split)
       check_niche(niche)
+      check_split_niche(split_niche)
       check_no_duplicate(stacked)
       check_short_door(short)
-      'PASS split-door-bottom | PASS niche-walls | PASS no-duplicate | PASS short-door-open-above'
+      'PASS split-door-bottom | PASS niche-walls | PASS split-niche | PASS no-duplicate | PASS short-door-open-above'
     ensure
-      [split, niche, stacked, short].compact.each { |inst| cleanup(inst) }
+      [split, niche, split_niche, stacked, short].compact.each { |inst| cleanup(inst) }
     end
   end
 
@@ -73,6 +75,41 @@ module SulinecadNicheTest
         (z0_mm(b) - 1498.0).abs < 0.5 && (z1_mm(b) - 1516.0).abs < 0.5
     end
     raise '未补开放格底部通宽板' unless base
+  end
+
+  # 2b. 分段侧板（左侧板被 980 通宽线切开）下的同一酒柜：开放格
+  #     1025..1982 / 1516..1766 不应补前层薄板，改为顶部 1766..1784 见光板，
+  #     上方两列 1025..1503.5 / 1503.5..1982 补前层门板。
+  def check_split_niche(inst)
+    boards = boards_of(inst)
+    niche = boards.find do |b|
+      (z0_mm(b) - 1516.0).abs < 0.5 && (z1_mm(b) - 1766.0).abs < 0.5 &&
+        x_range_mm(b) == [1025.0, 1982.0]
+    end
+    raise "分段侧板时开放格仍补了前层薄板：#{board_summary([niche])}" if niche
+
+    shelf = boards.find do |b|
+      b.name == '见光板' &&
+        (z0_mm(b) - 1766.0).abs < 0.5 && (z1_mm(b) - 1784.0).abs < 0.5
+    end
+    raise '分段侧板时未补开放格顶横板' unless shelf
+    raise "顶横板 x 范围错误：#{x_range_mm(shelf).inspect}" unless x_range_mm(shelf) == [1025.0, 1982.0]
+    raise "顶横板 y 范围错误：#{y_range_mm(shelf).inspect}" unless y_range_mm(shelf) == [18.0, 332.0]
+
+    wall = boards.find do |b|
+      b.name == '见光板' &&
+        x_range_mm(b) == [1007.0, 1025.0] &&
+        (z0_mm(b) - 1516.0).abs < 0.5 && (z1_mm(b) - 2680.0).abs < 0.5
+    end
+    raise "开放格左壁立板错误：#{board_summary(boards.select { |b| b.name == '见光板' })}" unless wall
+
+    [[1025.0, 1503.5], [1503.5, 1982.0]].each do |x0, x1|
+      door = boards.find do |b|
+        b.name.to_s.empty? && x_range_mm(b) == [x0, x1] &&
+          (z0_mm(b) - 1766.0).abs < 0.5 && (z1_mm(b) - 2680.0).abs < 0.5
+      end
+      raise "上方门板缺失 #{x0}..#{x1}：#{board_summary(boards)}" unless door
+    end
   end
 
   # 3. 门板行底部已经压在双线横板上（如 50..68），不再补 68..86 的承托板。
@@ -177,6 +214,30 @@ module SulinecadNicheTest
     segs << [[982, 566], [16, 566]]        # 1766（开放格顶）
     segs << [[499, 566], [499, 1150]]
     segs
+  end
+
+  # 酒柜 2000×2730：左侧板被 980 通宽线切成两段（split_sides），
+  # 右侧 1025..1982 / 1516..1766 是开放格，上面两列是门板。
+  # 线框取自 酒柜_2026-12-03-16-05-43#1。
+  def split_niche_segments
+    [
+      [[-1000, -1365], [1000, -1365]], [[1000, -1365], [1000, 1365]],
+      [[1000, 1365], [-1000, 1365]], [[-1000, 1365], [-1000, -1365]],
+      [[982, -1365], [982, 1365]],
+      [[-950, 1365], [-950, -1365]],
+      [[982, 1315], [-950, 1315]],
+      [[982, -385], [-1000, -385]],
+      [[982, -367], [-950, -367]],
+      [[982, 133], [-950, 133]],
+      [[982, 151], [-950, 151]],
+      [[982, 401], [25, 401]],
+      [[-462.5, -1365], [-462.5, -385]],
+      [[25, -1365], [25, -385]],
+      [[512.5, -1365], [512.5, -385]],
+      [[-462.5, 151], [-462.5, 1315]],
+      [[25, 151], [25, 1315]],
+      [[503.5, 401], [503.5, 1315]]
+    ]
   end
 
   # 窄柜 350×1300：多排门板，每排底部都是双线横板，不应再叠承托板。

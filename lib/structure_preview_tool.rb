@@ -141,10 +141,11 @@ module Sulinecad
 
         mm = Sulinecad::MM_PER_INCH
         layers = source[:layers] || []
+        ids = source[:entity_ids] || []
         segments_mm = segments.each_with_index.map do |(a, b), index|
           { x1: a[0] * mm, y1: a[1] * mm,
             x2: b[0] * mm, y2: b[1] * mm,
-            layer: layers[index] }
+            layer: layers[index], entity_id: ids[index] }
         end
         report = StructuralAnalyzer.analyze(segments_mm)
         xs = segments.flat_map { |a, b| [a[0], b[0]] }

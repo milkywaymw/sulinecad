@@ -34,7 +34,7 @@ require_relative 'ui/settings_dialog'
 require_relative 'ui/board_relations_dialog'
 
 module Sulinecad
-  VERSION = '1.54.1'
+  VERSION = '1.55.0'
   MM_PER_INCH = 25.4
 
   def self.activate
@@ -195,22 +195,24 @@ module Sulinecad
       if chosen
         segments = []
         layers = []
+        ids = []
         origin = [0.0, 0.0, 0.0]
         case chosen
         when Sketchup::Edge
           segments << [[chosen.start.position.x, chosen.start.position.y],
                        [chosen.end.position.x, chosen.end.position.y]]
           layers << chosen.layer.name
+          ids << chosen.persistent_id
         when Sketchup::ComponentInstance
-          LoopFinder.collect_edges(chosen.definition.entities, nil, segments, layers)
+          LoopFinder.collect_edges(chosen.definition.entities, nil, segments, layers, ids)
           origin = chosen.transformation.origin.to_a
         when Sketchup::Group
-          LoopFinder.collect_edges(chosen.entities, nil, segments, layers)
+          LoopFinder.collect_edges(chosen.entities, nil, segments, layers, ids)
           origin = chosen.transformation.origin.to_a
         end
         DebugLog.log("collect_cad_segments: using selection #{chosen.class} " \
                      "#{chosen.respond_to?(:definition) ? chosen.definition.name : ''} segments=#{segments.length}")
-        return { segments: segments, layers: layers, origin: origin, sources: 1,
+        return { segments: segments, layers: layers, entity_ids: ids, origin: origin, sources: 1,
                  source_name: chosen.respond_to?(:definition) ? chosen.definition.name : nil,
                  cabinet_type: CabinetType.from_entity(chosen) }
       end
@@ -221,16 +223,17 @@ module Sulinecad
     end
     segments = []
     layers = []
+    ids = []
     if dwgs.any?
       groups = dwgs.group_by { |entity| geometry_signature(entity) }
       sources = groups.values.max_by(&:length)
       source = sources.last
-      LoopFinder.collect_edges(source.definition.entities, nil, segments, layers)
+      LoopFinder.collect_edges(source.definition.entities, nil, segments, layers, ids)
       origin = source.transformation.origin.to_a
       DebugLog.log("collect_cad_segments: #{dwgs.length} DWG(s), #{groups.length} geometry group(s), " \
                    "using #{sources.length} copy/copies of #{source.definition.name} " \
                    "origin=#{origin.map { |v| v.round(3) }.inspect}")
-      return { segments: segments, layers: layers, origin: origin, sources: sources.length,
+      return { segments: segments, layers: layers, entity_ids: ids, origin: origin, sources: sources.length,
                source_name: source.definition.name,
                cabinet_type: CabinetType.from_entity(source) }
     end
@@ -243,14 +246,15 @@ module Sulinecad
         segments << [[entity.start.position.x, entity.start.position.y],
                      [entity.end.position.x, entity.end.position.y]]
         layers << entity.layer.name
+        ids << entity.persistent_id
       when Sketchup::ComponentInstance
-        LoopFinder.collect_edges(entity.definition.entities, entity.transformation, segments, layers)
+        LoopFinder.collect_edges(entity.definition.entities, entity.transformation, segments, layers, ids)
       when Sketchup::Group
-        LoopFinder.collect_edges(entity.entities, entity.transformation, segments, layers)
+        LoopFinder.collect_edges(entity.entities, entity.transformation, segments, layers, ids)
       end
     end
     DebugLog.log("collect_cad_segments: fallback to #{targets.length} selected/context entity(s)")
-    { segments: segments, layers: layers, origin: [0.0, 0.0, 0.0], sources: 0,
+    { segments: segments, layers: layers, entity_ids: ids, origin: [0.0, 0.0, 0.0], sources: 0,
       source_name: nil,
       cabinet_type: targets.map { |entity| CabinetType.from_entity(entity) }.compact.first }
   end

@@ -347,6 +347,23 @@ module StructuralAnalyzerTest
            '门板图层的窄高面被误判为侧板')
     results << 'PASS wide-side'
 
+    # 24) 来源身份证据：SketchUp 的 persistent_id 与 DXF Handle 分开保存
+    with_ids = segments.each_with_index.map { |seg, i| seg.merge(entity_id: 1000 + i) }
+    ids_report = Sulinecad::StructuralAnalyzer.analyze(with_ids, depth_mm: 600)
+    assert(ids_report['input']['entity_ids'] == (1000..1018).to_a,
+           "输入汇总应保留 19 个 entity_id：#{ids_report['input']['entity_ids'].inspect}")
+    assert(ids_report['boards'].all? { |b| !Array(b['entity_ids']).empty? }, '板件缺少 entity_id 证据')
+    assert(ids_report['facades'].all? { |f| !Array(f['entity_ids']).empty? }, '正面区域缺少 entity_id 证据')
+    id_joint = ids_report['assemblies'].first['joints'].first
+    assert(id_joint['entity_ids'] == [1014],
+           "拼接缝 entity_id 错误：#{id_joint['entity_ids'].inspect}")
+    assert(!Array(ids_report['assemblies'].first['entity_ids']).empty?,
+           '拼接组件缺少 entity_id 汇总')
+    assert(ids_report['boards'].all? { |b| Array(b['handles']).all? { |h| h.is_a?(String) } },
+           'entity_id 不应混进 handles')
+    assert(ids_report['counts'] == counts, '加入 entity_id 不应改变统计结果')
+    results << 'PASS entity-evidence'
+
     results.join(' | ')
   end
 

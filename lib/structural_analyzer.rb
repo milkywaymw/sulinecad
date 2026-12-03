@@ -161,7 +161,7 @@ module Sulinecad
         {
           'schema' => SCHEMA_VERSION,
           'units' => 'mm',
-          'input' => { 'segments' => 0, 'handles' => [], 'bounds' => nil },
+          'input' => { 'segments' => 0, 'handles' => [], 'entity_ids' => [], 'bounds' => nil },
           'normalized' => { 'vertices' => 0, 'faces' => 0 },
           'boards' => [],
           'assemblies' => [],
@@ -187,10 +187,11 @@ module Sulinecad
           x1, y1, x2, y2 = seg
           next if (x1 - x2).abs <= TOLERANCE_MM && (y1 - y2).abs <= TOLERANCE_MM
 
-          handle, layer = item_meta(item)
+          handle, layer, entity_id = item_meta(item)
           {
             handle: handle,
             layer: layer,
+            entity_id: entity_id,
             x1: x1.to_f, y1: y1.to_f,
             x2: x2.to_f, y2: y2.to_f
           }
@@ -214,12 +215,16 @@ module Sulinecad
         end
       end
 
+      # 每条线段的来源身份。`handle` 只属于 DXF；SketchUp 里用 `entity_id`
+      # （Edge 的 persistent_id），两者不要混用、不要互相冒充。
       def item_meta(item)
-        return [nil, nil] unless item.is_a?(Hash)
+        return [nil, nil, nil] unless item.is_a?(Hash)
 
         handle = item[:handle] || item['handle']
         layer = item[:layer] || item['layer']
-        [handle && handle.to_s, layer && layer.to_s]
+        entity_id = item[:entity_id] || item['entity_id']
+        entity_id = entity_id.to_i unless entity_id.nil?
+        [handle && handle.to_s, layer && layer.to_s, entity_id]
       end
 
       def number(hash, symbol, string)
@@ -282,6 +287,7 @@ module Sulinecad
           'height' => round(bbox['y1'] - bbox['y0']),
           'area' => round(LoopFinder.signed_area(points).abs),
           'handles' => handles_for_face(points, segments),
+          'entity_ids' => entity_ids_for_face(points, segments),
           'layers' => layers_for_face(points, segments)
         }
       end
@@ -302,20 +308,31 @@ module Sulinecad
         near?(a[0], b[0]) && near?(a[1], b[1])
       end
 
-      # 这个面的每条边分别由哪些原始线段支撑，保留 Handle 作为推理证据。
-      def handles_for_face(points, segments)
-        handles = []
+      # 这个面的每条边分别由哪些原始线段支撑，作为推理证据。
+      # `key` 可以是 :handle（DXF Handle）、:entity_id（SketchUp persistent_id）
+      # 或 :layer（图层名）；没有对应字段时自然为空。
+      def face_evidence(points, segments, key)
+        values = []
         points.each_with_index do |point, i|
           other = points[(i + 1) % points.length]
           next if same_point?(point, other)
 
           segments.each do |seg|
-            next if seg[:handle].nil?
+            value = seg[key]
+            next if value.nil?
 
-            handles << seg[:handle] if segment_contains?(seg, point, other)
+            values << value if segment_contains?(seg, point, other)
           end
         end
-        handles.compact.uniq.sort
+        values.compact.uniq.sort
+      end
+
+      def handles_for_face(points, segments)
+        face_evidence(points, segments, :handle)
+      end
+
+      def entity_ids_for_face(points, segments)
+        face_evidence(points, segments, :entity_id)
       end
 
       def segment_contains?(seg, p, q)
@@ -324,18 +341,7 @@ module Sulinecad
 
       # 这个面的边界落在哪些图层上，用来做图层语义分类。
       def layers_for_face(points, segments)
-        layers = []
-        points.each_with_index do |point, i|
-          other = points[(i + 1) % points.length]
-          next if same_point?(point, other)
-
-          segments.each do |seg|
-            next if seg[:layer].nil?
-
-            layers << seg[:layer] if segment_contains?(seg, point, other)
-          end
-        end
-        layers.compact.uniq.sort
+        face_evidence(points, segments, :layer)
       end
 
       # 图层名 → 语义角色；没有可识别图层时返回 nil，交回几何判断。
@@ -388,6 +394,7 @@ module Sulinecad
         {
           'segments' => segments.length,
           'handles' => segments.map { |s| s[:handle] }.compact.uniq.sort,
+          'entity_ids' => segments.map { |s| s[:entity_id] }.compact.uniq.sort,
           'layers' => segments.map { |s| s[:layer] }.compact.uniq.sort,
           'bounds' => bounds
         }
@@ -499,11 +506,12 @@ module Sulinecad
           'x1' => last['x1'],
           'width' => last['x1'] - first['x0'],
           'handles' => chain.flat_map { |board| Array(board['handles']) }.uniq.sort,
+          'entity_ids' => chain.flat_map { |board| Array(board['entity_ids']) }.uniq.sort,
           'layers' => chain.flat_map { |board| Array(board['layers']) }.uniq.sort,
           'faces' => chain.map { |board| board['face'] },
           'pieces' => chain.map do |board|
             { 'face' => board['face'], 'x0' => board['x0'], 'x1' => board['x1'],
-              'width' => board['width'] }
+              'width' => board['width'], 'entity_ids' => board['entity_ids'] }
           end,
           'continuous' => true
         )
@@ -558,6 +566,7 @@ module Sulinecad
           'depth' => depth_option(options),
           'layer_role' => layer_role(face['layers']),
           'handles' => face['handles'],
+          'entity_ids' => face['entity_ids'],
           'layers' => face['layers'],
           'continuous' => false,
           'face' => face['index']
@@ -629,6 +638,7 @@ module Sulinecad
           'width' => face['width'], 'height' => face['height'],
           'area' => face['area'],
           'handles' => face['handles'],
+          'entity_ids' => face['entity_ids'],
           'face' => face['index']
         }
       end
@@ -668,7 +678,8 @@ module Sulinecad
               'position' => round(lower['y1']),
               'x0' => round(lower['x0']), 'x1' => round(lower['x1']),
               'parts' => [lower['id'], upper['id']],
-              'handles' => seam_handles(segments, lower['x0'], lower['x1'], lower['y1'], 'horizontal')
+              'handles' => seam_handles(segments, lower['x0'], lower['x1'], lower['y1'], 'horizontal'),
+              'entity_ids' => seam_entity_ids(segments, lower['x0'], lower['x1'], lower['y1'], 'horizontal')
             }
           end
           next if joints.empty?
@@ -693,7 +704,8 @@ module Sulinecad
               'position' => round(left['x1']),
               'y0' => round(left['y0']), 'y1' => round(left['y1']),
               'parts' => [left['id'], right['id']],
-              'handles' => seam_handles(segments, left['y0'], left['y1'], left['x1'], 'vertical')
+              'handles' => seam_handles(segments, left['y0'], left['y1'], left['x1'], 'vertical'),
+              'entity_ids' => seam_entity_ids(segments, left['y0'], left['y1'], left['x1'], 'vertical')
             }
           end
           next if joints.empty?
@@ -719,12 +731,13 @@ module Sulinecad
           'role' => role,
           'orientation' => orientation,
           'parts' => parts.map { |board| board['id'] },
+          'entity_ids' => parts.flat_map { |board| Array(board['entity_ids']) }.uniq.sort,
           'joints' => joints
         }
       end
 
       # 拼接缝由哪条原始线段支撑（同一条线可能同时是面板分割线）。
-      def seam_handles(segments, a0, a1, position, axis)
+      def seam_evidence(segments, a0, a1, position, axis, key)
         segments.select do |seg|
           if axis == 'horizontal'
             near?(seg[:y1], position) && near?(seg[:y2], position) &&
@@ -735,7 +748,15 @@ module Sulinecad
               [seg[:y1], seg[:y2]].min <= a0 + TOLERANCE_MM &&
               [seg[:y1], seg[:y2]].max >= a1 - TOLERANCE_MM
           end
-        end.map { |seg| seg[:handle] }.compact.uniq.sort
+        end.map { |seg| seg[key] }.compact.uniq.sort
+      end
+
+      def seam_handles(segments, a0, a1, position, axis)
+        seam_evidence(segments, a0, a1, position, axis, :handle)
+      end
+
+      def seam_entity_ids(segments, a0, a1, position, axis)
+        seam_evidence(segments, a0, a1, position, axis, :entity_id)
       end
 
       # ---- StructuralInference / ParameterResolver ---------------------

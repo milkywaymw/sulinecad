@@ -516,6 +516,21 @@ Geom::Vector3d.new(origin_x + shift_x, origin_y + shift_y,
   同时补上 `Sulinecad.reload` 漏加载的 `cad_source.rb` / `board_semantics.rb` /
   `pick_face_tool.rb`，避免改完代码热重载仍跑旧实现；`test/test_cad_source.rb`
   增加 2 项（嵌套来源 / 交叉验证来源发现）。
+- v1.55.0：**分段侧板下的开放壁龛 + 结构分析来源身份**。
+  1) 分段侧板（`split_sides`）时，门板行判定原来只看开间下沿：只要下沿压在
+     通宽分界上就当门板。酒柜 16-05-43 的右下开放格 1516..1766 正好压在
+     1498..1516 通宽板上，于是被误判成门板并补了前层薄板；上方真正的两列门板
+     反而靠「单线分界」兜底。现在在同一处先判断门板在哪一行：
+     - 上方是完整门板行（顶到柜顶 / 通宽分界 / 横板）→ 门板在上方，撤掉下方
+       误判的前层薄板；中段壁龛再补顶面见光板（16-05-43：1766..1784）。
+     - 上方仍是被单线继续分格的开放搁板 → 门板留在下方，在单线下沿补承托板
+       （顶柜 2026-12-02 的 742..760 行为恢复，`test_niche` 该用例重新通过）。
+     16-05-43 重新生成与人工纠正件 **21/21 块逐块一致**。`test/test_niche.rb`
+     增加 `split-niche` 用例，5 项全过。
+  2) 结构分析来源身份：`LoopFinder.collect_edges` 可同步收集每条的
+     `persistent_id`；`StructuralAnalyzer` 的 `boards` / `facades` / `assemblies` /
+     `joints` / `input` 增加 `entity_ids`，与 DXF 的 `handles` 分开保存、不混用。
+     Golden Test 扩到 24 项，新增 `entity-evidence`。
 
 ## 22. 已确认不做的方向
 
