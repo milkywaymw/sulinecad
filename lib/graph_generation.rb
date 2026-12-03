@@ -79,8 +79,57 @@ module Sulinecad
         {
           'side_splits' => side,
           'top_parts' => top_parts,
+          'enclosure_regions' => enclosure_regions(report),
           'evidence' => { 'side' => side_evidence, 'top' => top_evidence }
         }
+      end
+
+      # 生成端可用的「空间边界」列表：每个正面 / 开放区域由哪四边的板件围成，
+      # 哪些边只有 CAD 线而没有板（`board_missing`）。
+      #
+      # M3-2 先用它给承托板判断附上证据：补板 / 不补板都能在 trace 里查到对应
+      # 空间、围合板件与 CAD 线段。开放格与门板几何可能相同，暂不用它反推门板。
+      #
+      # 只取 facades / openings；container（外框套内框）不是空间，跳过。
+      def enclosure_regions(report)
+        graph = report['graph']
+        return [] unless graph.is_a?(Hash)
+
+        sources = {}
+        Array(report['facades']).each { |region| sources["f#{region['face']}"] = region }
+        Array(report['openings']).each { |region| sources["o#{region['face']}"] = region }
+
+        Array(graph['enclosures']).filter_map do |enclosure|
+          source = sources[enclosure['region'].to_s]
+          next if source.nil?
+
+          sides = {}
+          %w[left right bottom top].each do |side|
+            entry = enclosure.dig('sides', side) || {}
+            sides[side] = {
+              'boards' => Array(entry['boards']).map(&:to_s),
+              'handles' => Array(entry['handles']).map(&:to_s),
+              'entity_ids' => Array(entry['entity_ids']).map(&:to_i)
+            }
+          end
+          {
+            'region' => enclosure['region'].to_s,
+            'type' => enclosure['type'].to_s,
+            'x0' => source['x0'].to_f, 'x1' => source['x1'].to_f,
+            'y0' => source['y0'].to_f, 'y1' => source['y1'].to_f,
+            'board_missing' => Array(enclosure['board_missing']).map(&:to_s),
+            'missing' => Array(enclosure['missing']).map(&:to_s),
+            'sides' => sides
+          }
+        end
+      end
+
+      # 某一侧是否已经有板。nil = 没有这条区域的信息，调用方回退旧逻辑。
+      # true = 已有板（不用补承托板）；false = 只有线 / 空（需要补）。
+      def board_on_side?(region, side)
+        return nil if region.nil?
+
+        !Array(region['board_missing']).include?(side.to_s)
       end
 
       # 把拼接位置并进已有分段：已存在的边界（容差内）不重复切，

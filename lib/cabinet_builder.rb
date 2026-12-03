@@ -70,6 +70,9 @@ module Sulinecad
       # M3-1：开关打开时，先把线框交给结构分析，取得拼接缝位置 / 顶板分段。
       # 默认关闭；分析失败或图纸过大时返回 nil，生成端完全走原逻辑。
       graph = use_structural_graph?(settings) ? graph_directives_for(segments, settings) : nil
+      # M3-2：承托板单独开关。目前只让「壁龛顶面」读结构图边界，其余承托板
+      # 仅把空间证据写进 trace；不改变 M3-1 的侧板 / 顶板接管。
+      support_graph = graph && structural_support_boards?(settings) ? graph : nil
 
       # 左右边线面：贴外框、窄竖条；宽度直接取 CAD 实际距离。
       # 贯穿横线可能把侧边线切成多段（如水框 Y=2100），此时侧板也按段生成。
@@ -746,6 +749,12 @@ module Sulinecad
                 sx0 <= board_x1 + tol && sx1 >= board_x0 - tol
             end
             next if covered
+            # M3-2：读结构图的空间边界作为证据（哪块板 / 哪条线围住这个空间）。
+            # 判定仍以生成端为准：开门线与板线在几何上可能完全相同，图上无法单独
+            # 区分，强行用 board_missing 会误删「顶部短门承托板」等已纠正的板。
+            region = graph_region_at_top(support_graph, y * MM_PER_INCH,
+                                         board_x0 * MM_PER_INCH, board_x1 * MM_PER_INCH)
+            trace_structural_support('top', region, board_x0, board_x1, y)
             add_box(entities, board_x0, board_x1, thickness_in, depth_in - thickness_in,
                     y, y + thickness_in, full_width ? '' : '见光板')
             existing_shelves << [y, y + thickness_in, board_x0, board_x1]
@@ -833,6 +842,9 @@ module Sulinecad
           unless above.all? { |face| door_row_top.call(face) }
             # 上方仍是开放搁板行（顶沿还是局部单线）：门板留在下方，
             # 只在这条线的下沿补承托板（顶柜 2026-12-02）。
+            region = graph_region_at_bottom(support_graph, top * MM_PER_INCH,
+                                            min_x(door_face) * MM_PER_INCH, max_x(door_face) * MM_PER_INCH)
+            trace_structural_support('bottom', region, min_x(door_face), max_x(door_face), top)
             add_box(entities, min_x(door_face), max_x(door_face),
                     thickness_in, depth_in - thickness_in,
                     top - thickness_in, top, '')
@@ -851,9 +863,18 @@ module Sulinecad
           panel.erase! if panel
           # 壁龛悬在中段（不贴柜底）时，它顶面需要可见承托板；底排不补。
           if (min_y(door_face) - outer_y0).abs > tol
-            add_box(entities, min_x(door_face), max_x(door_face),
-                    thickness_in, depth_in - thickness_in,
-                    top, top + thickness_in, '见光板')
+            region = graph_region_at_top(support_graph, top * MM_PER_INCH,
+                                         min_x(door_face) * MM_PER_INCH, max_x(door_face) * MM_PER_INCH)
+            if GraphGeneration.board_on_side?(region, 'top')
+              trace_structural_support('top', region, min_x(door_face), max_x(door_face), top,
+                                       '壁龛顶面已有板，不补承托板')
+            else
+              add_box(entities, min_x(door_face), max_x(door_face),
+                      thickness_in, depth_in - thickness_in,
+                      top, top + thickness_in, '见光板')
+              trace_structural_support('top', region, min_x(door_face), max_x(door_face), top,
+                                       '壁龛顶面只有线，补见光板')
+            end
           end
           # 上方开间补前层门板。
           above.each do |face|
@@ -1256,6 +1277,7 @@ module Sulinecad
           'right' => Array(directives['side_splits']['right']).map { |value| value - dy }
         },
         'top_parts' => nil,
+        'enclosure_regions' => shift_regions(directives['enclosure_regions'], dx, dy),
         'evidence' => directives['evidence']
       }
       if directives['top_parts']
@@ -1267,6 +1289,74 @@ module Sulinecad
         end
       end
       shifted
+    end
+
+    def self.shift_regions(regions, dx, dy)
+      Array(regions).map do |region|
+        region.merge(
+          'x0' => region['x0'].to_f - dx,
+          'x1' => region['x1'].to_f - dx,
+          'y0' => region['y0'].to_f - dy,
+          'y1' => region['y1'].to_f - dy
+        )
+      end
+    end
+
+    # 结构图参与「承托板」判断的单独开关：结构图打开时才生效，默认开启。
+    # 设成 false 可只关闭这一项、继续使用 M3-1 的侧板 / 顶板接管。
+    def self.structural_support_boards?(settings)
+      value = settings['structural_support_boards']
+      value.nil? ? true : value != false
+    end
+
+    # 用一条水平边界找回「下沿就是这条线」的空间（短门上沿 / 开放区底部）。
+    def self.graph_region_at_bottom(graph, y_mm, x0_mm, x1_mm, tol_mm = 1.0)
+      return nil unless graph
+
+      Array(graph['enclosure_regions']).select do |region|
+        (region['y0'].to_f - y_mm).abs <= tol_mm &&
+          [region['x1'].to_f, x1_mm].min - [region['x0'].to_f, x0_mm].max > tol_mm
+      end.max_by do |region|
+        [region['x1'].to_f, x1_mm].min - [region['x0'].to_f, x0_mm].max
+      end
+    end
+
+    # 记录承托板判断：补 / 不补都要能定位到空间、边与 CAD 线段证据。
+    def self.trace_structural_support(side, region, x0_in, x1_in, y_in, text = nil)
+      return unless Sulinecad::GenerationTrace.active?
+
+      values = {
+        'side' => side,
+        'boundary_mm' => (y_in * MM_PER_INCH).round(2),
+        'x0_mm' => (x0_in * MM_PER_INCH).round(2),
+        'x1_mm' => (x1_in * MM_PER_INCH).round(2),
+        'region' => region ? region['region'] : nil,
+        'board_missing' => region ? Array(region['board_missing']) : nil
+      }
+      refs = if region
+        entry = region.dig('sides', side) || {}
+        {
+          'boards' => Array(entry['boards']),
+          'handles' => Array(entry['handles']),
+          'entity_ids' => Array(entry['entity_ids'])
+        }
+      else
+        {}
+      end
+      GenerationTrace.rule('structural_support_board', text || "承托板边界读结构图空间（#{side}）",
+                           values: values, refs: refs)
+    end
+
+    # 用一条水平边界找回「上沿就是这条线」的空间（门板行底部 / 壁龛顶）。
+    def self.graph_region_at_top(graph, y_mm, x0_mm, x1_mm, tol_mm = 1.0)
+      return nil unless graph
+
+      Array(graph['enclosure_regions']).select do |region|
+        (region['y1'].to_f - y_mm).abs <= tol_mm &&
+          [region['x1'].to_f, x1_mm].min - [region['x0'].to_f, x0_mm].max > tol_mm
+      end.max_by do |region|
+        [region['x1'].to_f, x1_mm].min - [region['x0'].to_f, x0_mm].max
+      end
     end
   end
 end

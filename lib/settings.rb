@@ -34,6 +34,9 @@ module Sulinecad
       # M3-1：让生成端读取结构图的拼接结论（侧板拼接 / 顶板分段）。
       # 默认关闭；打开后也只接管能定位到拼接边的板件，其它仍走原规则。
       'use_structural_graph' => false,
+      # M3-2：结构图参与承托板判断（目前是空间边界证据 + 壁龛顶面）。
+      # 仅在 use_structural_graph 打开时生效；设为 false 可单独关闭这一项。
+      'structural_support_boards' => true,
       'cache_dir' => ''
     }.freeze
 

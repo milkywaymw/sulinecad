@@ -56,9 +56,9 @@ module Sulinecad
         LoopFinder.collect_edges(definition.entities, nil, edges)
         return { status: :skipped, name: definition.name.to_s, edges: edges.length } if edges.length < MIN_EDGES || edges.length > MAX_EDGES
 
-        segments = edges.map do |a, b|
-          [[a[0] / MM, a[1] / MM], [b[0] / MM, b[1] / MM]]
-        end
+        # collect_edges 返回 SketchUp 英寸坐标；生成端要的就是英寸，直接沿用。
+        # 只有结构分析端需要毫米，单独换算，避免整条链路缩放到 1/25.4。
+        segments = edges
         faces = LoopFinder.find_faces(segments, base['tolerance_mm'].to_f / MM)
         return { status: :skipped, name: definition.name.to_s, edges: edges.length } if faces.empty?
 

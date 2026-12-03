@@ -539,6 +539,17 @@ T 型交点按线段包围盒查格、求交只比较同格线段并跳过平行
 记录拼接边位置、Handle 与分段范围。105 个真实来源逐板 A/B（排除 2 张整图）
 **0 变化 / 0 异常**；开关打开对普通柜体只增加约 20ms 结构分析。
 
+**空间边界进承托板（v1.58.0，M3-2 第一步）**：`GraphGeneration.enclosure_regions`
+把 `graph.enclosures` 翻译成生成端可读的毫米数据：区域包围盒、四边板件 / Handle /
+`entity_ids`，以及只有 CAD 线、没有板的边（`board_missing`）。
+`CabinetBuilder` 在 `use_structural_graph` 打开且子开关
+`structural_support_boards`（默认开启）允许时，按水平边界找回对应空间，把空间、
+边与证据写进 `GenerationTrace` 的 `structural_support_board`；壁龛顶面见光板
+按空间上边界决定补不补。门板行底部 / 短门上沿仍保留旧启发式：107 个真实来源里
+42 处候选区域生成端全部已有板（gap=0），而开放格与门板的线框可能完全相同，
+直接按 `board_missing` 接管会误删 `A$Ce10235e3.DWG` 顶部短门承托板。逐板 A/B
+105 个可比来源 **0 变化 / 0 异常**（2 张整图跳过）。
+
 除连续层板规则与 `use_structural_graph` 实验开关外，结构分析默认仍只做识别与验证，
 不接管生成。
 

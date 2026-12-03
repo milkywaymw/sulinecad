@@ -21,7 +21,7 @@
 
 ---
 
-## 当前迭代：v1.58.0 — M3-2 开放格 / 门板 / 壁龛（未开始）
+## 当前迭代：v1.58.0 — M3-2 开放格 / 门板 / 壁龛（进行中）
 
 **目标**：把「哪一格是开放格、哪一格是门板、门板行底部要不要承托板」这几个
 最容易误判的判断，从局部启发式改为读结构图的空间边界与围合板件。
@@ -35,11 +35,26 @@
 
 **任务**：
 
-- [ ] 选 1–2 个真实来源（含开放格 + 门板行）记录当前逐板结果
+- [x] 选 1–2 个真实来源（含开放格 + 门板行）记录当前逐板结果
 - [ ] 用 `graph.enclosures` 替代 `split_sides` 的局部左右判断
-- [ ] 门板行底部承托板改读空间上下边界，不再只看单线 / 通宽线
-- [ ] 逐板 A/B 脚本复用 M3-1 的 `tools/structural_graph_ab.rb`
-- [ ] 文档、版本、变更日志、私有/公开同步
+- [~] 门板行底部承托板改读空间上下边界，不再只看单线 / 通宽线
+- [x] 逐板 A/B 脚本复用 M3-1 的 `tools/structural_graph_ab.rb`
+- [x] 文档、版本、变更日志、私有/公开同步
+
+**M3-2 第一步（v1.58.0）**：
+
+- `lib/graph_generation.rb` 新增 `enclosure_regions`：把 `graph.enclosures` 的四边
+  板件 / Handle / `entity_ids` / `board_missing` 连同区域包围盒交给生成端；
+  `shift_directives` 随外框平移。
+- 承托板判断在 trace 里记录对应空间、边界边与证据（`structural_support_board`）；
+  新增子开关 `structural_support_boards`（默认开启，仅在 `use_structural_graph`
+  打开时生效），可只关闭这一项。
+- 壁龛顶面见光板改读空间上边界：只有线（`top` 在 `board_missing`）才补。
+- 107 个真实来源调研：42 处承托板候选 / 41 个来源，生成端全部已有板（gap=0）；
+  逐板 A/B（开关关 / 开）105 个可比来源 **0 变化 / 0 异常**，2 张整图跳过。
+- 门板行底部 / 短门上沿暂不按 `board_missing` 反推：开放格与门板线框可能完全相同，
+  强行接管会误删 `A$Ce10235e3.DWG` 已纠正的顶部短门承托板；等门板识别有独立证据
+  再接管。
 
 **风险**：开放格与门板在几何上可能完全相同（只差图层 / 开门线），
 不能仅凭围合关系判定，必须保留图层与人工确认优先级。
@@ -127,7 +142,7 @@
 先接管最稳定的几类，保留开关和逐板 A/B。
 
 - [x] M3-1 非通宽拼接（v1.57.0）：分析端 `BoardAssembly` → 生成端真实拆板
-- [ ] M3-2 开放格 / 门板 / 壁龛：用图里的空间边界与围合板件，替代 `split_sides` 局部判断
+- [~] M3-2 开放格 / 门板 / 壁龛：用图里的空间边界与围合板件，替代 `split_sides` 局部判断（v1.58.0 完成空间边界 + 承托板证据）
 - [ ] M3-3 交叉验证从「只看侧板缝」扩到「板件数量 / 包围盒 / 拼接组件」
 - [x] M3-4 设置项开关（`use_structural_graph`），关闭即回退现有逻辑（v1.57.0）
 - [ ] M3-5 全量真实来源 A/B：除明确要修的用例外，逐板零差异
@@ -148,6 +163,15 @@
   SketchUp 生成端回归（mid_strip / niche / side_top / asymmetric_side /
   end_bands / row_doors / upper_split / continuous_shelves / bedside /
   type_rows / case_template / cross_check / settings）全绿。
+
+**M3-2 进行中（v1.58.0）**：
+
+- ✅ 空间边界进生成端：`enclosure_regions`（毫米）+ `shift_regions` 平移。
+- ✅ 承托板 trace：`structural_support_board` 记录区域 / 边 / 板件与 Handle。
+- ✅ 单独开关：`structural_support_boards`（默认开启，仅结构图打开时生效）。
+- ✅ 壁龛顶面按 `board_missing` 判断是否补见光板。
+- ⏳ 门板行底部 / 短门上沿：边界数据无法区分门线与板线，保留旧启发式 + 证据。
+- ⏳ 用 `enclosures` 替代 `split_sides` 左右判断（未开始）。
 
 **硬性要求**：任何接管都必须能逐板对比、能单独关闭、能定位到规则或图节点；
 不允许「整体换引擎、结果全变」的一次性替换。

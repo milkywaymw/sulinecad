@@ -370,6 +370,17 @@ CAD：  [0 .. 491] 18mm竖隔板 [509 .. 1000]
 `test/test_graph_split.rb`（3 项，SketchUp）。逐板 A/B 脚本：
 `tools/structural_graph_ab.rb`。
 
+**第三条（v1.58.0，M3-2 第一步）**：空间边界 → 承托板证据。
+`GraphGeneration.enclosure_regions` 把 `enclosures` 的四边板件、Handle、
+`entity_ids`、`board_missing` 和区域包围盒交给生成端；生成端在承托板 / 短门 /
+壁龛判断处写 `structural_support_board` trace，能定位到「哪一块空间、哪条边、
+由哪些板或线围成」。子开关 `structural_support_boards`（默认开启，仅在
+`use_structural_graph` 打开时生效）可单独关闭；壁龛顶面见光板已按空间上边界
+判断。门板行底部 / 短门上沿暂不接管：107 个真实来源调研中 42 处候选生成端
+全部已有板（gap=0），且开放格与门板线框可能完全相同，直接按 `board_missing`
+会误删 `A$Ce10235e3.DWG` 顶部短门承托板。逐板 A/B 105 个可比来源
+**0 变化 / 0 异常**。
+
 ## 交叉验证（分析 vs 生成）
 
 `lib/structure_cross_check.rb` 把两边的结论放在一起比：
@@ -424,8 +435,9 @@ ruby -e 'load "test/test_structure_cross_check.rb"; puts $su_structure_cross_che
 - 板件判定依赖正立面窄带启发式，斜线、异形板、非常规比例需要更多规则；
 - 「开放空间 vs 门板」只按层板关系推断，最终仍需门板材质/规则确认；
 - 拼接只识别「同一条线上相邻」，不判断对接/搭接/连接件等工艺；
-- 只有「连续层板」默认接入 `CabinetBuilder`（v1.53.0）；拼接拆板（v1.57.0）需打开
-  `use_structural_graph` 实验开关，其余结构结论仍不接管生成；
+- 只有「连续层板」默认接入 `CabinetBuilder`（v1.53.0）；拼接拆板（v1.57.0）
+  与承托板空间证据（v1.58.0）需打开 `use_structural_graph` 实验开关，其余结构
+  结论仍不接管生成；
 - 竖隔板本身目前不会单独生成板件（只在门板/开放格交界处补 `见光板`），
   连续层板跨过的是图中画的隔板位置；
 - 生成端的侧板固定按 18mm 板厚出板，不还原 CAD 里加宽到 150mm 的收口面板

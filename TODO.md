@@ -580,6 +580,21 @@ Geom::Vector3d.new(origin_x + shift_x, origin_y + shift_y,
   niche / side_top / asymmetric_side / end_bands / row_doors / upper_split /
   continuous_shelves / bedside / type_rows / case_template / cross_check / settings）
   全绿。
+- v1.58.0：**M3-2 第一步：结构图空间边界进承托板（默认只做证据）**。
+  `lib/graph_generation.rb` 新增 `enclosure_regions`，把 `graph.enclosures` 的区域
+  包围盒、四边板件 / Handle / `entity_ids`、`board_missing` 翻译成生成端可读的
+  毫米数据，`CabinetBuilder.shift_directives` 随外框平移。承托板 / 短门 / 壁龛
+  三处判断在 `GenerationTrace` 里新增 `structural_support_board`，能定位到对应
+  空间、边界边与 CAD 线段；新增子开关 `structural_support_boards`（默认开启，
+  仅 `use_structural_graph` 打开时生效），可只关闭这一项。壁龛顶面见光板改为读
+  空间上边界：只有 `top` 在 `board_missing` 才补。**门板行底部 / 短门上沿仍走旧
+  启发式**：107 个真实来源调研显示 42 处候选（41 个来源）生成端全部已有板
+  （gap=0），而开放格与门板线框可能完全相同，直接按 `board_missing` 接管会误删
+  `A$Ce10235e3.DWG` 顶部短门已纠正的承托板。逐板 A/B（开关关闭 / 打开）105 个
+  可比来源 **0 变化 / 0 异常**（2 张整图跳过）；`test/test_graph_generation.rb`
+  扩到 7 项（新增 `enclosure-regions` / `support-side`），`test/test_niche.rb`
+  5 项全绿。诊断脚本：`tools/enclosure_support_probe.rb`、
+  `tools/opening_vs_fronts.rb`。
 
 ## 22. 已确认不做的方向
 

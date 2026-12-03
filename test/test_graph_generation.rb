@@ -22,6 +22,8 @@ module GraphGenerationTest
     results << check_split_segments
     results << check_dedupe
     results << check_empty
+    results << check_enclosure_regions
+    results << check_support_side
     results.join(' | ')
   end
 
@@ -104,6 +106,57 @@ module GraphGenerationTest
            '无拼接时不应产生拆分指令')
     assert(directives['top_parts'].nil?, '无拼接时不应产生顶板分段')
     'PASS empty'
+  end
+
+  # M3-2：结构图空间 → 生成端可读的区域。手工报告，不依赖模型。
+  def check_enclosure_regions
+    report = {
+      'facades' => [{ 'face' => 1, 'x0' => 0.0, 'x1' => 100.0, 'y0' => 0.0, 'y1' => 50.0 }],
+      'openings' => [{ 'face' => 2, 'x0' => 0.0, 'x1' => 100.0, 'y0' => 50.0, 'y1' => 120.0 }],
+      'graph' => {
+        'enclosures' => [
+          {
+            'region' => 'f1', 'type' => 'facade',
+            'board_missing' => %w[left top], 'missing' => %w[left top],
+            'sides' => {
+              'bottom' => { 'boards' => ['b1'], 'handles' => ['A1'], 'entity_ids' => [7] }
+            }
+          },
+          {
+            'region' => 'o2', 'type' => 'opening',
+            'board_missing' => [], 'missing' => [],
+            'sides' => {
+              'top' => { 'boards' => ['b2'], 'handles' => ['A2'], 'entity_ids' => [8] }
+            }
+          },
+          # 找不到对应区域（例如 container）→ 跳过。
+          { 'region' => 'k9', 'type' => 'container', 'board_missing' => [], 'missing' => [] }
+        ]
+      }
+    }
+    regions = Sulinecad::GraphGeneration.enclosure_regions(report)
+    assert(regions.length == 2, "应只保留 facades / openings：#{regions.inspect}")
+    facade = regions.find { |region| region['region'] == 'f1' }
+    opening = regions.find { |region| region['region'] == 'o2' }
+    assert(facade && opening, "区域 id 丢失：#{regions.inspect}")
+    assert([facade['x0'], facade['x1'], facade['y0'], facade['y1']] == [0.0, 100.0, 0.0, 50.0],
+           "区域包围盒错误：#{facade.inspect}")
+    assert(facade.dig('sides', 'bottom', 'boards') == ['b1'], "边证据错误：#{facade.inspect}")
+    assert(facade.dig('sides', 'bottom', 'entity_ids') == [7], "entity_id 应保留：#{facade.inspect}")
+    directives = Sulinecad::GraphGeneration.directives(report)
+    assert(directives['enclosure_regions'].length == 2, '指令里应带上空间边界')
+    'PASS enclosure-regions'
+  end
+
+  def check_support_side
+    region = { 'board_missing' => %w[top], 'sides' => {} }
+    assert(Sulinecad::GraphGeneration.board_on_side?(region, 'bottom') == true,
+           'board_missing 不含该边 → 视为已有板')
+    assert(Sulinecad::GraphGeneration.board_on_side?(region, 'top') == false,
+           'board_missing 含该边 → 视为只有线，需要补板')
+    assert(Sulinecad::GraphGeneration.board_on_side?(nil, 'top').nil?,
+           '没有区域信息时应返回 nil 让调用方回退旧逻辑')
+    'PASS support-side'
   end
 
   def assert(condition, message)
