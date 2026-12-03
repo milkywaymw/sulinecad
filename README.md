@@ -92,6 +92,9 @@ report = Sulinecad::StructuralAnalyzer.analyze(segments, depth_mm: 600)
 → 8 个正面区域 → 3 个开放空间 → 1 处 Y=2127 拼接缝。详见
 [`docs/STRUCTURAL_ANALYZER.md`](docs/STRUCTURAL_ANALYZER.md)。
 
+在 SketchUp 里选中 CAD 线框，菜单 **扩展程序 → Sulinecad → 结构分析预览** 可只读叠加
+显示：蓝=板件、橙=拼接、白=正面、绿=开放、红=歧义；`Esc` 退出，不改模型。
+
 ### 设置
 
 **扩展程序 → Sulinecad → 设置…**
@@ -133,6 +136,7 @@ report = Sulinecad::StructuralAnalyzer.analyze(segments, depth_mm: 600)
 sulinecad.rb              入口：注册菜单、加载模块
 lib/loop_finder.rb        从边线识别闭合环
 lib/structural_analyzer.rb 结构理解：板件 / 拼接 / 正面区域 / 开放空间（纯数据）
+lib/structure_preview_tool.rb 结构理解结果的只读视口预览
 lib/cabinet_builder.rb    柜体板件生成规则（算特征与锚点）
 lib/rule_engine.rb        规则数据表解释器
 sulinecad_rules.json      条件 → 决策规则表（可自动修改/停用/回滚）

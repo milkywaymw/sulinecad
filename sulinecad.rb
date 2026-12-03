@@ -10,6 +10,7 @@ require_relative 'lib/cad_source'
 require_relative 'lib/board_semantics'
 require_relative 'lib/loop_finder'
 require_relative 'lib/structural_analyzer'
+require_relative 'lib/structure_preview_tool'
 require_relative 'lib/cabinet_builder'
 require_relative 'lib/rule_engine'
 require_relative 'lib/generation_trace'
@@ -31,7 +32,7 @@ require_relative 'ui/settings_dialog'
 require_relative 'ui/board_relations_dialog'
 
 module Sulinecad
-  VERSION = '1.48.0'
+  VERSION = '1.49.0'
   MM_PER_INCH = 25.4
 
   def self.activate
@@ -289,6 +290,7 @@ module Sulinecad
     files = %w[
       lib/settings.rb lib/debug_log.rb lib/cabinet_type.rb lib/loop_finder.rb lib/board_relations.rb
       lib/structural_analyzer.rb
+      lib/structure_preview_tool.rb
       lib/case_template.rb lib/cabinet_builder.rb lib/rule_engine.rb lib/clipboard_reader.rb lib/placement_tool.rb
       lib/cad_paste.rb lib/inspector.rb lib/case_library.rb lib/correction_analyzer.rb
       lib/feature_extractor.rb lib/threshold_learner.rb lib/generation_trace.rb
@@ -338,6 +340,11 @@ module Sulinecad
         $sulinecad_submenu.add_item(l2_summary_command_obj)
         $sulinecad_added_commands[:l2_summary] = true
         DebugLog.log('reload: added L2 学习结果 to existing menu')
+      end
+      unless $sulinecad_added_commands[:structure_preview]
+        $sulinecad_submenu.add_item(structure_preview_command_obj)
+        $sulinecad_added_commands[:structure_preview] = true
+        DebugLog.log('reload: added 结构分析预览 to existing menu')
       end
     end
 
@@ -393,6 +400,16 @@ module Sulinecad
     cmd.menu_text = '试算对比...'
     cmd.status_bar_text = '选中源线框，比较改一个参数后新增/消失/移动的板件（只读）'
     cmd.tooltip = '试算对比（不保存模型）'
+    cmd.set_validation_proc { Sketchup.active_model ? MF_ENABLED : MF_DISABLED }
+    cmd
+  end
+
+  # 「结构分析预览」命令：只读显示板件 / 拼接 / 正面区域 / 开放空间。
+  def self.structure_preview_command_obj
+    cmd = UI::Command.new('结构分析预览') { StructurePreview.run }
+    cmd.menu_text = '结构分析预览'
+    cmd.status_bar_text = '选中 CAD 线框，预览结构理解结果（蓝=板件 橙=拼接 白=正面 绿=开放）'
+    cmd.tooltip = '结构分析预览（只读，不修改模型）'
     cmd.set_validation_proc { Sketchup.active_model ? MF_ENABLED : MF_DISABLED }
     cmd
   end
@@ -486,6 +503,7 @@ module Sulinecad
     trace_command = trace_command_obj
     trace_inspector_command = trace_inspector_command_obj
     trial_compare_command = trial_compare_command_obj
+    structure_preview_command = structure_preview_command_obj
     l2_import_command = l2_import_command_obj
     l2_capture_command = l2_capture_command_obj
     l2_summary_command = l2_summary_command_obj
@@ -514,6 +532,7 @@ module Sulinecad
     commands[:trace] = trace_command
     commands[:trace_inspector] = trace_inspector_command
     commands[:trial_compare] = trial_compare_command
+    commands[:structure_preview] = structure_preview_command
     commands[:l2_import] = l2_import_command
     commands[:l2_capture] = l2_capture_command
     commands[:l2_summary] = l2_summary_command
@@ -532,6 +551,7 @@ module Sulinecad
     submenu.add_item(trace_command)
     submenu.add_item(trace_inspector_command)
     submenu.add_item(trial_compare_command)
+    submenu.add_item(structure_preview_command)
     submenu.add_item(l2_import_command)
     submenu.add_item(l2_capture_command)
     submenu.add_item(l2_summary_command)
@@ -543,9 +563,9 @@ module Sulinecad
     $sulinecad_submenu = submenu
     $sulinecad_added_commands = {
       trace: true, trace_inspector: true, trial_compare: true,
-      l2_import: true, l2_capture: true, l2_summary: true
+      structure_preview: true, l2_import: true, l2_capture: true, l2_summary: true
     }
-    DebugLog.log("register_ui: registered 15 commands under Plugins/Sulinecad")
+    DebugLog.log("register_ui: registered 16 commands under Plugins/Sulinecad")
   end
 end
 

@@ -50,6 +50,25 @@ ruby tools/analyze_dxf.rb plan.dxf --json > report.json
 segments = Sulinecad::StructuralAnalyzer.parse_dxf_file('plan.dxf')
 ```
 
+## SketchUp 内预览（v1.49.0）
+
+菜单：**扩展程序 → Sulinecad → 结构分析预览**。选中 CAD 线框组件后执行，
+视口里只读叠加显示分析结果，`Esc` 退出，不修改模型：
+
+- 蓝色：识别出的板件
+- 橙色：拼接缝
+- 白色：正面区域候选
+- 绿色：开放空间
+- 红色：有歧义的窄板
+
+左上角面板同时显示线段 / 闭合面 / 板件 / 拼接 / 正面 / 开放 / 歧义的数量与板件列表。
+实现是 `lib/structure_preview_tool.rb`，只读 `Sketchup::View#draw`，不往模型里写几何。
+
+```ruby
+result = Sulinecad::StructurePreview.analyze   # 只分析，不激活工具
+Sulinecad::StructurePreview.run                # 分析并进入预览
+```
+
 ## 输出
 
 ```json
@@ -132,17 +151,27 @@ ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_t
 
 反例也覆盖了：没有拼接缝的侧板仍是 **1 块**，不会凭空拆成两块（`PASS no-false-joint`）。
 
+## 与现有生成端的关系
+
+在 Golden Test 001 上，现有 `CabinetBuilder` **已经**会按通宽横线拆分侧板：右侧输出
+2 块 `右侧板` + 2 块 `前饰条`，都在 Y=2127 断开。也就是说，这个案例的生成结果与
+`JointDetector` 的结论一致——引擎当前的价值是**验证和诊断**，不是修补一个错误。
+
+真正的差距在更一般的拼接：生成端目前只按 `full_width_splits` 拆，遇到「不是通宽线、
+但两块板确实拼接」的情况还需要 `BoardAssembly` 来补。接管前先做交叉验证，避免
+「分析对了、生成却改了别的」。
+
 ## 当前局限
 
 - 只解析 DXF 的 `LINE`，不支持 `LWPOLYLINE` / `POLYLINE` / 圆弧 / 块参照；
 - 板件判定依赖正立面窄带启发式，斜线、异形板、非常规比例需要更多规则；
 - 「开放空间 vs 门板」只按层板关系推断，最终仍需门板材质/规则确认；
 - 拼接只识别「同一条线上相邻」，不判断对接/搭接/连接件等工艺；
-- 尚未接入 `CabinetBuilder`，也不参与现有生成。
+- 尚未接管 `CabinetBuilder`；现有生成结果不受影响。
 
 ## 下一步
 
 1. 用更多真实图纸扩充 Golden Test，覆盖异形、斜线、多列拼接；
-2. 把 `JointDetector` 的结论接进生成端：拼接侧板按两块板生成，而不是一块；
-3. 增加调试预览模式（蓝=板件、橙=拼接、白=正面、绿=开放、红=歧义）；
+2. 做「分析结论 ↔ 生成板件」交叉验证：拼接位置、侧板分段数必须一致；
+3. 把 `BoardAssembly` 接到生成端，处理非通宽线的拼接（现有逻辑只认 `full_width_splits`）；
 4. 逐步接管旧判断，接管前必须跑现有 42 个来源的逐板回归。
