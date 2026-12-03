@@ -715,10 +715,10 @@ module Sulinecad
             next if seen_walls.include?(key)
             seen_walls << key
             if side == :left
-              add_box(entities, x - thickness_in, x, thickness_in, depth_in - thickness_in,
+              add_box(entities, x - thickness_in, x, thickness_in, depth_in,
                       z0, z1, '见光板')
             else
-              add_box(entities, x, x + thickness_in, thickness_in, depth_in - thickness_in,
+              add_box(entities, x, x + thickness_in, thickness_in, depth_in,
                       z0, z1, '见光板')
             end
           end

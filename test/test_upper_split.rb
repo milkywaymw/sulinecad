@@ -42,6 +42,10 @@ module SulinecadUpperSplitTest
       unless (z0_mm(side) - 18.0).abs < 0.5 && (z1_mm(side) - 2680.0).abs < 0.5
         raise "开放格侧板高度错误：#{z0_mm(side)}..#{z1_mm(side)}"
       end
+      # 侧板要一直做到背板（理想组件 y 18..350），不能停在背板前侧。
+      unless (y0_mm(side) - 18.0).abs < 0.5 && (y1_mm(side) - 350.0).abs < 0.5
+        raise "开放格侧板深度错误：#{y0_mm(side)}..#{y1_mm(side)}"
+      end
       'PASS upper-split-by-columns + open-bay-side'
     ensure
       cleanup(instance)
@@ -75,6 +79,7 @@ module SulinecadUpperSplitTest
   def z0_mm(board) = (board.bounds.min.z * MM).round(1)
   def z1_mm(board) = (board.bounds.max.z * MM).round(1)
   def y0_mm(board) = (board.bounds.min.y * MM).round(1)
+  def y1_mm(board) = (board.bounds.max.y * MM).round(1)
 
   def x_range_mm(board)
     [board.bounds.min.x, board.bounds.max.x].map { |v| (v * MM).round(1) }
