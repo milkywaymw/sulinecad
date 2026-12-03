@@ -47,10 +47,11 @@ module RuleValidatorTest
     assert(Sulinecad::RuleValidator.compare(base, shuffled).ok?, '顺序不同被误判为变化')
     results << 'PASS order-insensitive'
 
-    # 4) 来源丢失 / 新增 → 丢失算失败，新增只提示
+    # 4) 来源增删只是换了输入，提示但不判失败
     lost = { 'A.dwg' => base['A.dwg'] }
     result = Sulinecad::RuleValidator.compare(base, lost)
-    assert(!result.ok? && result.removed_sources == ['B.dwg'], '来源丢失未被判失败')
+    assert(result.ok? && result.removed_sources == ['B.dwg'], '来源减少被误判为退化')
+    assert(Sulinecad::RuleValidator.report(result).include?('WARN'), '来源变化未提示')
     extra = base.merge('C.dwg' => [side_panel])
     result = Sulinecad::RuleValidator.compare(base, extra)
     assert(result.added_sources == ['C.dwg'], '新增来源未提示')

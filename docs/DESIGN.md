@@ -358,14 +358,15 @@ ruby tools/import_corrections.rb --apply    # 只导入方向可信的报告
 ruby tools/import_corrections.rb --force --apply  # 连老报告也导入（风险自负）
 ```
 
-### 9.8 规则数据表（v1.45.2 – v1.46.0）
+### 9.8 规则数据表（v1.45.2 – v1.47.0）
 
 为了不依赖 AI 改代码，把「条件 → 决策」从 `cabinet_builder.rb` 搬到
 `sulinecad_rules.json`：`CabinetBuilder` 只算特征和锚点数值，`RuleEngine` 读表判断。
-目前支持三类动作：
+目前支持四类动作：
 
 - `set`：条件成立时返回指定锚点值，替代代码里的三元判断；
 - `add_board`：条件成立时追加一块板，几何用已有的锚点表达式描述；
+- `remove_board`：条件成立时不生成这块板，用板件选择器定位；
 - `set_field`：按**板件选择器**改写字段（L2 候选专用，默认停用）。
 
 `choose` 按规则顺序取第一个命中的 `set`，用于顶部横板左右内缩等多级判断；
@@ -386,12 +387,26 @@ ruby tools/import_corrections.rb --force --apply  # 连老报告也导入（风�
 `fixed` 并在 `note` 里点名需人工复核的字段。选择器里的 `where` 也用同一套归纳，
 被修改的面不参与定位。
 
+**增板 / 删板（v1.47.0）**：L2 的 `missing` / `extra` 差异分别生成 `add_board` /
+`remove_board` 候选。删板必须有 `where` 定位，否则会按板名删掉全柜同名板，直接不生成
+候选。学习出来的补板规则带 `scope: "global"`，由 `CabinetBuilder` 在主结构生成完后
+统一追加；内置的按 id 调用规则没有这个标记，不会被重复执行。`add_box` 现在先查
+`remove_board`、再改 `set_field`，两者共用同一个同名板序号。
+
+**条件归纳（v1.47.0）**：候选条件只保留「组内恒定、且在整个样本库里会变化」的特征。
+全库都一样的值（默认 `wide_ratio` 之类）不区分任何柜子，留着只会让规则更难命中。
+样本少于 3 个时无法判断区分度，保持原样。
+
+**稳定 ID（v1.47.0）**：候选 ID 由内容哈希生成（`l2_set_xxx` / `l2_remove_xxx` /
+`l2_add_xxx`），同样的纠正重复学习得到同一个 ID，启用状态可以跟着走，不会整体重编号。
+
 ### 9.9 规则回归验证（v1.46.0）
 
 改规则前后各跑一次回归 dump，用 `tools/compare_regression.rb` 逐板对比：
 除 `--allow` 指定的来源外，任何板件的数量、名称、材质或六个面坐标变化都算退化。
 实现是纯数据的 `lib/rule_validator.rb`，不依赖 SketchUp，可放进 CI。
 只比板件数量不够，所以这里逐块比坐标，位置差 0.01mm 也会报出来。
+来源集合本身的变化（模型里增删了 DWG）只提示，不判失败。
 
 ### 9.10 纠正样本快照（v1.46.2）
 

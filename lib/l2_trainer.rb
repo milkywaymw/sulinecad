@@ -180,7 +180,7 @@ module Sulinecad
           'action' => entry['type'],
           'name' => entry['name'].to_s,
           'fields' => fields,
-          'geometry' => geometry_of(entry['generated']),
+          'geometry' => geometry_of(entry['generated'] || entry['board']),
           'source' => source_for(entry, trace)
         }
       end
@@ -398,8 +398,9 @@ module Sulinecad
       # 按差异模式分组统计，输出规则候选与置信度。
       def learn
         data = load
+        samples = Array(data['samples'])
         groups = {}
-        Array(data['samples']).each do |sample|
+        samples.each do |sample|
           Array(sample['changes']).each do |change|
             fields = change['fields'].keys.sort.join(',')
             fields = '-' if fields.empty?
@@ -408,6 +409,7 @@ module Sulinecad
           end
         end
 
+        global = global_features(samples)
         rules = groups.map do |pattern, items|
           values = items.map { |item| item[:sample]['conditions'] }
           sources = items.map { |item| item[:change]['source'] }.compact.uniq
@@ -415,10 +417,12 @@ module Sulinecad
             'pattern' => pattern,
             'count' => items.length,
             'confidence' => confidence_for(items.length, sources),
-            'conditions' => common_values(values),
+            'conditions' => discriminative_conditions(values, global, samples.length),
             'field_changes' => items.first[:change]['fields'],
             'anchored' => anchored_fields(items),
             'board_where' => board_where(items),
+            'board_geometry' => items.first[:change]['geometry'],
+            'board_anchored' => board_anchored(items),
             'sources' => sources
           }
         end.sort_by { |rule| -rule['count'] }
@@ -449,6 +453,55 @@ module Sulinecad
           values = condition_list.map { |hash| hash[key] }.compact
           next if values.empty?
           out[key] = values.uniq.length == 1 ? values.first : values.uniq
+        end
+      end
+
+      # 整个样本库里每个特征出现过哪些值，用来判断某个条件有没有区分度。
+      def global_features(samples)
+        samples.each_with_object({}) do |sample, out|
+          conditions = sample['conditions']
+          next unless conditions.is_a?(Hash)
+
+          conditions.each do |key, value|
+            next if value.nil? || value.is_a?(Array)
+
+            (out[key.to_s] ||= []) << value
+          end
+        end.transform_values(&:uniq)
+      end
+
+      # 只保留「在组内恒定、且在整个样本库里会变化」的条件。
+      # 全库都一样的特征（比如 wide_ratio 默认值）不区分任何柜子，留着只会让规则更难命中。
+      # 样本少于 3 个时无法判断区分度，保持原样。
+      def discriminative_conditions(condition_list, global, sample_count)
+        common = common_values(condition_list)
+        return common if sample_count < 3
+
+        common.select do |key, value|
+          next false if value.is_a?(Array)
+
+          seen = global[key.to_s]
+          seen.nil? || seen.length > 1
+        end
+      end
+
+      # 补板规则需要整块板的六个面，全部尝试归纳成锚点表达式。
+      def board_anchored(items)
+        geometry = items.first[:change]['geometry']
+        return {} unless geometry.is_a?(Hash)
+
+        %w[x0 x1 y0 y1 z0 z1].each_with_object({}) do |face, out|
+          pairs = items.filter_map do |item|
+            geom = item[:change]['geometry']
+            metrics = item[:sample]['metrics']
+            next if geom.nil? || metrics.nil? || geom[face].nil?
+
+            [geom[face].to_f, metrics]
+          end
+          next unless pairs.length == items.length && pairs.length.positive?
+
+          expression = common_anchor(pairs, face)
+          out[face] = expression if expression
         end
       end
 

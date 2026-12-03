@@ -3,6 +3,7 @@
 require 'json'
 require 'time'
 require 'fileutils'
+require 'digest'
 require_relative 'board_relations'
 require_relative 'debug_log'
 require_relative 'settings'
@@ -13,9 +14,11 @@ module Sulinecad
   # 代码只负责算特征和锚点数值，规则表负责判断和选择；这样 L2 学到的规则
   # 可以只改 JSON，不需要 AI 改代码，审核和回滚也只是看一行 diff。
   #
-  # 当前支持两类规则：
-  #   type: 'set'       满足条件时返回指定锚点值（替代代码里的三元判断）
-  #   type: 'add_board' 满足条件时追加一块板（几何用锚点表达式描述）
+  # 当前支持四类规则：
+  #   type: 'set'          满足条件时返回指定锚点值（替代代码里的三元判断）
+  #   type: 'add_board'    满足条件时追加一块板（几何用锚点表达式描述）
+  #   type: 'remove_board' 满足条件时不生成这块板（板件选择器 + 条件）
+  #   type: 'set_field'    满足条件时改写已有板件的字段（板件选择器）
   module RuleEngine
     SCHEMA_VERSION = 1
     COORD_FIELDS = %w[x0 x1 y0 y1 z0 z1].freeze
@@ -70,7 +73,7 @@ module Sulinecad
         rules.select { |rule| rule['type'].to_s == 'add_board' }
              .select { |rule| ids.nil? || Array(ids).map(&:to_s).include?(rule['id'].to_s) }
              .select { |rule| match?(rule['when'], features) }
-             .filter_map { |rule| board_from(rule['board'], anchors) }
+             .filter_map { |rule| board_from(rule['board'], anchors, rule) }
       end
 
       # 按顺序取第一个命中的 set 规则，用于多级三元判断；都不命中用 default。
@@ -96,12 +99,12 @@ module Sulinecad
       #   { "name": "横向板", "nth": 2 }             同名板里第 2 块（按生成顺序）
       #   { "name": "横向板", "where": [...] }       按板自身坐标筛，值是锚点表达式
       # `nth` 依赖生成顺序，优先用 `where`。
-      def apply_fields(name, coords, active_context = nil)
+      def apply_fields(name, coords, active_context = nil, ordinal: nil)
         return coords if active_context.nil?
 
         features = fetch(active_context, 'features') || {}
         anchors = fetch(active_context, 'anchors') || {}
-        ordinal = next_ordinal(active_context, name)
+        ordinal ||= board_ordinal(name, active_context)
         result = coords.dup
         rules.select { |rule| rule['type'].to_s == 'set_field' }
              .select { |rule| board_matches?(rule['board'], name, coords, anchors, ordinal) }
@@ -117,6 +120,27 @@ module Sulinecad
           end
         end
         result
+      end
+
+      # 应用 remove_board 规则：命中时这块板不生成。
+      # 返回 true 表示要删掉；没有上下文时永远 false（零影响）。
+      def remove_board?(name, coords, active_context = nil, ordinal: nil)
+        return false if active_context.nil?
+
+        features = fetch(active_context, 'features') || {}
+        anchors = fetch(active_context, 'anchors') || {}
+        ordinal ||= board_ordinal(name, active_context)
+        rules.select { |rule| rule['type'].to_s == 'remove_board' }
+             .select { |rule| board_matches?(rule['board'], name, coords, anchors, ordinal) }
+             .any? { |rule| match?(rule['when'], features) }
+      end
+
+      # 当前柜体里这块板是第几块同名板（从 1 开始），并让计数前进。
+      # add_box 在应用 set_field / remove_board 前调用一次，保证两者看到同一个序号。
+      def board_ordinal(name, active_context)
+        return nil if active_context.nil?
+
+        next_ordinal(active_context, name)
       end
 
       # 把 L2 学习结果转成规则候选行（默认停用）。不写正式规则表，避免自动生效。
@@ -159,7 +183,8 @@ module Sulinecad
         end
 
         data = propose_from_learning({ 'rules' => qualified }, dir)
-        # 有些候选（加板/删板）没有字段可改，转换后会被过滤掉；按实际生成数统计。
+        # 三种候选都可能被过滤：改字段没有可用字段、删板没有 where 定位、
+        # 补板没有几何。按实际生成数统计。
         return nil if data['rules'].empty?
 
         data['review'] = {
@@ -205,14 +230,27 @@ module Sulinecad
 
       private
 
-      # 把 L2 的一条学习结果转成停用的 set_field 候选。
-      # 字段优先用 L2 归纳出的锚点表达式（candidate['anchored']），
-      # 归纳不出跨尺寸关系时才退回样本实测毫米的 fixed(...)，并标记需人工复核。
+      # 把 L2 的一条学习结果转成停用的候选规则。
+      # 按差异类型分三种：改字段 → set_field；多出来的板 → remove_board；
+      # 缺的板 → add_board。ID 由内容哈希生成，重新学习不会整体重新编号。
       def proposal(candidate, index)
-        pattern = candidate['pattern'].to_s
-        parts = pattern.split(':', 3)
+        action, name = pattern_parts(candidate)
+        case action
+        when 'extra' then removal_proposal(candidate, name)
+        when 'missing' then addition_proposal(candidate, name)
+        else field_proposal(candidate, name, index)
+        end
+      end
+
+      def pattern_parts(candidate)
+        parts = candidate['pattern'].to_s.split(':', 3)
         name = parts[1].to_s
         name = '' if name == '(空名)'
+        [parts[0].to_s, name]
+      end
+
+      # 改字段（changed）：字段优先用锚点表达式，选择器尽量精确到单块板。
+      def field_proposal(candidate, name, _index)
         fields = fields_from(candidate['field_changes'])
         return nil if fields.empty?
 
@@ -226,20 +264,12 @@ module Sulinecad
           fields[key] = expression.to_s
         end
         fixed = fields.keys.reject { |field| anchored.key?(field) }
-        selector = board_selector(candidate, name)
-
-        conditions = fetch(candidate, 'conditions')
-        tests = conditions.is_a?(Hash) ? conditions.filter_map do |key, value|
-          next if value.is_a?(Array)
-
-          { 'f' => key.to_s, 'op' => 'eq', 'v' => value }
-        end : []
         {
-          'id' => "l2_#{index + 1}",
+          'id' => stable_id(candidate, 'set'),
           'type' => 'set_field',
           'enabled' => false,
-          'when' => tests.empty? ? nil : { 'all' => tests },
-          'board' => selector,
+          'when' => conditions_from(candidate),
+          'board' => board_selector(candidate, name),
           'fields' => fields,
           'source' => candidate['sources'],
           'confidence' => candidate['confidence'],
@@ -248,11 +278,97 @@ module Sulinecad
         }
       end
 
+      # 多出来的板（extra）：生成有、纠正后没有 → 条件命中时不生成。
+      # 必须有 where 定位；否则会按板名删掉全柜同名板，宁可不生成候选。
+      def removal_proposal(candidate, name)
+        selector = board_selector(candidate, name)
+        return nil if Array(selector['where']).empty?
+
+        {
+          'id' => stable_id(candidate, 'remove'),
+          'type' => 'remove_board',
+          'enabled' => false,
+          'when' => conditions_from(candidate),
+          'board' => selector,
+          'source' => candidate['sources'],
+          'confidence' => candidate['confidence'],
+          'count' => candidate['count'],
+          'note' => "由 L2 从 #{candidate['count']} 个样本归纳：这些位置多生成了" \
+                    "「#{display_name(name)}」，规则命中时不生成。启用前先跑回归。"
+        }
+      end
+
+      # 缺的板（missing）：纠正后有、生成没有 → 条件命中时补一块。
+      # 几何用锚点表达式；归纳不出跨尺寸关系时写 fixed，并在 note 里点名。
+      def addition_proposal(candidate, name)
+        geometry = fetch(candidate, 'board_geometry')
+        return nil unless geometry.is_a?(Hash)
+
+        anchored = fetch(candidate, 'board_anchored')
+        anchored = {} unless anchored.is_a?(Hash)
+        board = { 'name' => name }
+        fixed = []
+        COORD_FIELDS.each do |face|
+          expression = anchored[face].to_s
+          if expression.empty?
+            value = geometry[face]
+            return nil if value.nil?
+
+            expression = format('fixed(%.4f)', value.to_f / 25.4)
+            fixed << face
+          end
+          board[face] = expression
+        end
+        {
+          'id' => stable_id(candidate, 'add'),
+          'type' => 'add_board',
+          'enabled' => false,
+          'scope' => 'global',
+          'when' => conditions_from(candidate),
+          'board' => board,
+          'source' => candidate['sources'],
+          'confidence' => candidate['confidence'],
+          'count' => candidate['count'],
+          'note' => addition_note(candidate['count'], name, fixed)
+        }
+      end
+
       def proposal_note(count, fixed)
         base = "由 L2 从 #{count} 个样本归纳。"
         return base + '字段已归纳成锚点表达式，启用前仍需回归验证。' if fixed.empty?
 
         base + "其中 #{fixed.join('/')} 没能归纳成锚点，仍是实测固定值，需人工改成表达式后再启用。"
+      end
+
+      def addition_note(count, name, fixed)
+        base = "由 L2 从 #{count} 个样本归纳的补板规则（scope=global，主结构生成后执行）：" \
+               "这些位置缺「#{display_name(name)}」。"
+        return base + '几何已归纳成锚点表达式，启用前先跑回归。' if fixed.empty?
+
+        base + "其中 #{fixed.join('/')} 没能归纳成锚点，仍是固定值，换尺寸会错位，需人工改成表达式。"
+      end
+
+      def display_name(name)
+        name.to_s.empty? ? '(空名)' : name.to_s
+      end
+
+      # 内容哈希做 ID：同样的纠正重复学习得到同一个 ID，启用状态可以跟着走。
+      def stable_id(candidate, kind)
+        key = [kind, candidate['pattern'], candidate['board_where'],
+               candidate['field_changes'], candidate['board_geometry']].to_json
+        "l2_#{kind}_#{Digest::SHA1.hexdigest(key)[0, 8]}"
+      end
+
+      def conditions_from(candidate)
+        conditions = fetch(candidate, 'conditions')
+        return nil unless conditions.is_a?(Hash)
+
+        tests = conditions.filter_map do |key, value|
+          next if value.is_a?(Array) || value.nil?
+
+          { 'f' => key.to_s, 'op' => 'eq', 'v' => value }
+        end
+        tests.empty? ? nil : { 'all' => tests }
       end
 
       # 选择器默认按板名；L2 样本带 board_id / 位置时用 where 精确到单块板，
@@ -361,11 +477,12 @@ module Sulinecad
         actual.to_f == expected.to_f
       end
 
-      def board_from(spec, anchors)
+      def board_from(spec, anchors, rule = nil)
         return nil unless spec.is_a?(Hash)
 
         thickness = thickness_of(anchors)
-        board = { 'name' => spec['name'].to_s }
+        board = { 'name' => spec['name'].to_s,
+                  'rule_id' => rule && rule['id'], 'scope' => rule && rule['scope'] }
         %w[x0 x1 y0 y1 z0 z1].each do |face|
           value = Sulinecad::BoardRelations.evaluate(spec[face], anchors, thickness)
           return nil if value.nil?

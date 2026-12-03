@@ -878,6 +878,16 @@ module Sulinecad
                 rect[:z0], rect[:z1], '见光板', thin_material)
       end
 
+      # 学习出来的 add_board 规则（scope=global）：主结构生成完后统一追加。
+      # 按 id 限定的内置规则（顶部饰条 / 横板 / 底部饰条）已在各自位置执行，
+      # 没有 scope 标记，不会在这里重复生成。
+      Sulinecad::RuleEngine.boards(rule_features, rule_anchors)
+                              .select { |spec| spec['scope'].to_s == 'global' }
+                              .each do |spec|
+        add_box(entities, spec['x0'], spec['x1'], spec['y0'], spec['y1'],
+                spec['z0'], spec['z1'], spec['name'])
+      end
+
       origin_x, origin_y, origin_z = origin
       # 板件坐标已归一化到外框左下角，这里按原始偏移放回，使柜体与线框对齐。
       transform = Geom::Transformation.translation(
@@ -955,11 +965,18 @@ module Sulinecad
       rects.uniq
     end
 
-    # 统一入口：先按规则表改写坐标，再交给原始建板逻辑。
+    # 统一入口：先按规则表删板 / 改写坐标，再交给原始建板逻辑。
     def self.add_box(entities, x0, x1, y0, y1, z0, z1, name, material = nil)
-      coords = Sulinecad::RuleEngine.apply_fields(
-        name, [x0, x1, y0, y1, z0, z1], Sulinecad::RuleEngine.context
-      )
+      context = Sulinecad::RuleEngine.context
+      coords = [x0, x1, y0, y1, z0, z1]
+      # 序号只前进一次：删板与改坐标规则看到的是同一块板。
+      ordinal = Sulinecad::RuleEngine.board_ordinal(name, context)
+      if Sulinecad::RuleEngine.remove_board?(name, coords, context, ordinal: ordinal)
+        DebugLog.log("add_box: removed by rule #{name} " \
+                     "#{coords.map { |v| (v * MM_PER_INCH).round(2) }.inspect}")
+        return nil
+      end
+      coords = Sulinecad::RuleEngine.apply_fields(name, coords, context, ordinal: ordinal)
       add_box_raw(entities, *coords, name, material)
     end
 

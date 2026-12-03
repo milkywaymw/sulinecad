@@ -62,6 +62,50 @@ module L2AnchorsTest
       assert(fallback_candidate['note'].include?('人工'), '固定值候选未提示人工复核')
       results << 'PASS fixed-fallback'
 
+      # 条件归纳：全库恒定的特征不进规则条件，只有会变化的才保留
+      neg = sample(2200.0, 2150.0, 2200.0)
+      neg['conditions'] = { 'wide_top' => false, 'wide_ratio' => 0.8 }
+      neg['changes'] = [{
+        'action' => 'changed', 'name' => '底板',
+        'fields' => { 'x0' => [0.0, 18.0] },
+        'geometry' => { 'x0' => 0.0, 'x1' => 18.0, 'y0' => 18.0,
+                        'y1' => 332.0, 'z0' => 0.0, 'z1' => 18.0 },
+        'source' => 'x'
+      }]
+      pos1 = sample(2800.0, 2750.0, 2800.0)
+      pos1['conditions'] = { 'wide_top' => true, 'wide_ratio' => 0.8 }
+      pos2 = sample(2400.0, 2350.0, 2400.0)
+      pos2['conditions'] = { 'wide_top' => true, 'wide_ratio' => 0.8 }
+      write_samples(temp, [pos1, pos2, neg])
+      learned = Sulinecad::L2Trainer.learn['rules']
+      side_rule = learned.find { |rule| rule['pattern'].include?('右侧板') }
+      assert(side_rule['conditions'].key?('wide_top'), '有区分度的条件被误删')
+      assert(!side_rule['conditions'].key?('wide_ratio'), '全库恒定的条件未被丢弃')
+      results << 'PASS conditions'
+
+      # 增板 / 删板：extra 变成删板候选，missing 变成补板候选
+      extra_sample = sample(2000.0, 1000.0, 1000.0)
+      extra_sample['changes'] = [{
+        'action' => 'extra', 'name' => '门板', 'fields' => {},
+        'geometry' => { 'x0' => 100.0, 'x1' => 118.0, 'y0' => 0.0,
+                        'y1' => 18.0, 'z0' => 0.0, 'z1' => 1000.0 },
+        'source' => 'x'
+      }]
+      missing_sample = sample(2000.0, 1000.0, 1000.0)
+      missing_sample['changes'] = [{
+        'action' => 'missing', 'name' => '见光板', 'fields' => {},
+        'geometry' => { 'x0' => 1512.5, 'x1' => 1530.5, 'y0' => 18.0,
+                        'y1' => 332.0, 'z0' => 18.0, 'z1' => 2680.0 },
+        'source' => 'x'
+      }]
+      write_samples(temp, [extra_sample, missing_sample, neg])
+      actions = Sulinecad::L2Trainer.learn['rules']
+      remove_candidate = actions.find { |rule| rule['pattern'].start_with?('extra:') }
+      add_candidate = actions.find { |rule| rule['pattern'].start_with?('missing:') }
+      assert(remove_candidate && !remove_candidate['board_where'].empty?, '删板候选缺少定位条件')
+      assert(add_candidate && add_candidate['board_anchored'].key?('y1'), '补板候选缺少锚点几何')
+      results << 'PASS board-actions'
+
       # 样本自带快照：源线框 + 生成/纠正板件 + 关键设置，便于离线复算和回归
       write_samples(temp, [])
       report = {

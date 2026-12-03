@@ -16,8 +16,10 @@ module Sulinecad
   module RuleValidator
     Result = Struct.new(:changed, :added_sources, :removed_sources, :unexpected,
                         :allowed, keyword_init: true) do
+      # 只有「同一来源的板件变了」才算退化。来源集合由模型决定，
+      # 模型里增删了 DWG 只是换了输入，报告里提示但不判失败。
       def ok?
-        unexpected.empty? && removed_sources.empty?
+        unexpected.empty?
       end
     end
 
@@ -62,8 +64,8 @@ module Sulinecad
       def report(result)
         lines = []
         lines << "来源总数变化：+#{result.added_sources.length} / -#{result.removed_sources.length}"
-        result.added_sources.each { |source| lines << "  + 新来源 #{source}" }
-        result.removed_sources.each { |source| lines << "  - 丢失来源 #{source}" }
+        result.added_sources.each { |source| lines << "  WARN 新来源 #{source}" }
+        result.removed_sources.each { |source| lines << "  WARN 来源不在本次快照里 #{source}" }
         lines << "变化来源：#{result.changed.length}（允许 #{result.allowed.length}，意外 #{result.unexpected.length}）"
         result.changed.each do |item|
           mark = result.unexpected.include?(item['source']) ? 'FAIL' : 'OK  '

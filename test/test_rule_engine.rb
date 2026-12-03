@@ -184,6 +184,26 @@ module RuleEngineTest
              '空选择器不应匹配任何板')
       results << 'PASS board-scope'
 
+      # 7c) remove_board：命中时不生成这块板，同样用选择器定位
+      File.write(temp, JSON.pretty_generate({
+        'schema' => 1,
+        'rules' => [{
+          'id' => 'rm_open_shelf', 'type' => 'remove_board', 'enabled' => true, 'when' => nil,
+          'board' => { 'name' => '见光板',
+                       'where' => [{ 'field' => 'z0', 'op' => 'eq', 'value' => 'top' }] }
+        }]
+      }), encoding: 'UTF-8')
+      rm_context = { 'features' => {}, 'anchors' => { 't' => 0.7, 'top' => 4.0 } }
+      assert(Sulinecad::RuleEngine.remove_board?('见光板', upper, rm_context),
+             'remove_board 未命中')
+      assert(!Sulinecad::RuleEngine.remove_board?('见光板', lower, rm_context),
+             'remove_board 误删其他位置的板')
+      assert(!Sulinecad::RuleEngine.remove_board?('侧板', upper, rm_context),
+             'remove_board 误删同名之外的板')
+      assert(!Sulinecad::RuleEngine.remove_board?('见光板', upper, nil),
+             '无上下文时不应删板')
+      results << 'PASS remove-board'
+
       # 8) L2 学习结果 → 候选行（默认停用）
       learning = { 'rules' => [{
         'pattern' => 'changed:(空名):z0,z1', 'count' => 3, 'confidence' => 'medium',
@@ -203,6 +223,39 @@ module RuleEngineTest
       assert(File.exist?(proposal_path), '候选文件未写入')
       File.delete(proposal_path) if File.exist?(proposal_path)
       results << 'PASS proposals'
+
+      # 8b) 增板 / 删板候选 + 稳定 ID
+      remove_learning = { 'rules' => [{
+        'pattern' => 'extra:(空名):-', 'count' => 3, 'confidence' => 'medium',
+        'conditions' => { 'wide_top' => true },
+        'field_changes' => {},
+        'board_where' => [{ 'field' => 'z0', 'op' => 'eq', 'value' => 'top' }],
+        'sources' => ['cabinet_builder.rb:876']
+      }] }
+      remove_rule = Sulinecad::RuleEngine.propose_from_learning(remove_learning)['rules'].first
+      assert(remove_rule && remove_rule['type'] == 'remove_board', '多出来的板未生成删板候选')
+      assert(remove_rule['board']['where'].length == 1, '删板候选缺少定位')
+      assert(remove_rule['id'].start_with?('l2_remove_'), "删板 ID 不稳定：#{remove_rule['id']}")
+
+      add_learning = { 'rules' => [{
+        'pattern' => 'missing:见光板:-', 'count' => 3, 'confidence' => 'medium',
+        'conditions' => {},
+        'field_changes' => {},
+        'board_geometry' => { 'x0' => 1512.5, 'x1' => 1530.5, 'y0' => 18.0, 'y1' => 332.0,
+                              'z0' => 18.0, 'z1' => 2680.0 },
+        'board_anchored' => { 'y0' => 't', 'y1' => 'back-1t' },
+        'sources' => ['cabinet_builder.rb:721']
+      }] }
+      add_rule = Sulinecad::RuleEngine.propose_from_learning(add_learning)['rules'].first
+      assert(add_rule && add_rule['type'] == 'add_board', '缺板未生成补板候选')
+      assert(add_rule['scope'] == 'global', '补板候选缺少 global 作用域')
+      assert(add_rule['board']['y1'] == 'back-1t', "补板未使用锚点表达式：#{add_rule['board'].inspect}")
+      assert(add_rule['board']['x0'].start_with?('fixed('), '无法归纳的面应退回 fixed')
+      assert(add_rule['note'].include?('x0'), '固定值面未在说明里点名')
+
+      again = Sulinecad::RuleEngine.propose_from_learning(remove_learning)['rules'].first
+      assert(again['id'] == remove_rule['id'], '相同候选的 ID 不稳定')
+      results << 'PASS board-actions'
 
       # 9) 自动筛选高频候选
       learning_result = { 'rules' => [

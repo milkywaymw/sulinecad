@@ -17,7 +17,7 @@
   "rules": [
     {
       "id": "唯一标识",
-      "type": "set | add_board",
+      "type": "set | add_board | remove_board | set_field",
       "enabled": true,
       "when": {
         "all": [
@@ -40,10 +40,20 @@
 - `when` 支持 `all` / `any` / `not`，比较符：`eq` / `ne` / `gt` / `gte` / `lt` / `lte` / `truthy` / `falsy`
 - `set`：条件成立时返回锚点表达式的值，代替代码里的三元判断
 - `add_board`：条件成立时追加一块板；几何用锚点表达式，单位与 `add_box` 一致（英寸）
+- `remove_board`：条件成立时**不生成**这块板，用板件选择器定位
 - `set_field`：按**板件选择器**匹配，改写已有板件的字段（由 L2 候选生成，默认停用）
 - `RuleEngine.choose(ids, ...)`：按顺序取第一个命中的 `set` 规则，都不命中用
   `default`；用于「宽边框 → 分段 → 内缩」这类多级三元判断
 - `enabled: false` 可停用单条规则，立即回退原代码路径
+
+### 内置规则与学习规则
+
+`add_board` 规则分两种执行位置：
+
+- 带 `id` 的内置规则（顶部饰条、顶横板、底部饰条）由代码在对应位置调用
+  `RuleEngine.boards(ids: [...])` 执行，保证只生成一次；
+- 学习出来的补板规则带 `"scope": "global"`，在 `CabinetBuilder` 主结构生成完之后
+  统一追加。没有 `scope` 的规则不会被这个全局入口重复执行。
 
 ### 板件选择器（`set_field` 的 `board`）
 
@@ -98,19 +108,32 @@ L2 学到的结果是「条件 + 改动字段 + 代码来源」。规则数据�
 ruby tools/rule_proposals.rb
 ```
 
-读取 `sulinecad_corrections.json` 的 `learning` 结果，把每条候选转成一行
-`set_field` 规则（**`enabled: false`**），写到 `cache_dir/rule_proposals_*.json`。
+读取 `sulinecad_corrections.json` 的 `learning` 结果，把每条候选转成一条规则
+（**`enabled: false`**），写到 `cache_dir/rule_proposals_*.json`。按差异类型分三种：
+
+| 差异 | 生成 | 说明 |
+| --- | --- | --- |
+| `changed`（板还在，尺寸变了） | `set_field` | 改写字段 |
+| `extra`（生成有、纠正后没有） | `remove_board` | 条件命中时不生成 |
+| `missing`（纠正后有、生成没有） | `add_board` + `scope: global` | 主结构之后补一块 |
 
 候选的字段值优先用 L2 归纳出的**锚点表达式**：同一处修正在多个不同尺寸的柜体上
 出现时，程序把「改后的毫米值」和柜体尺寸对比，能对上同一个锚点（`top`、`floor`、
 `back`、`t` …）加同一个偏移就输出表达式，换尺寸后仍然成立。归纳不出跨尺寸关系时
 才退回 `fixed(...)`，并在 `note` 里点名哪几个字段需要人工改成表达式。
 
-候选还会带**板件级选择器**：用生成时那块板的坐标（同样归纳成锚点）写 `where`，
-被修改的面不参与定位。这样规则只作用于那一块板，不会把五块同名板一起改。
+补板 / 删板同样用锚点定位：删板必须有 `where`，否则会按板名删掉全柜同名板，
+这种情况直接不生成候选；补板的六个面逐个尝试归纳，归纳不出的面退回 `fixed`。
+
+候选 ID 是内容哈希（`l2_set_xxxxxxxx` / `l2_remove_...` / `l2_add_...`），
+同样的纠正重复学习会得到同一个 ID，启用状态可以跟着规则走，不会整体重新编号。
+
+条件只保留「组内恒定、且在整个样本库里会变化」的特征：全库都一样的值
+（比如默认 `wide_ratio`）不区分任何柜子，留着只会让规则更难命中。
+样本少于 3 个时无法判断区分度，保持原样。
 
 审核流程：确认字段与选择器 → 复制到 `sulinecad_rules.json` → 置 `enabled: true`
-→ 跑下面的回归验证。
+→ 跑下面的回归验证。选择器写法见上文「板件选择器」。
 
 每个 L2 样本还带 `snapshot`（源线框、生成/纠正后的板件、关键设置），所以候选可以
 离线复算，不依赖当时的模型或报告文件。
@@ -118,7 +141,7 @@ ruby tools/rule_proposals.rb
 ### 自动待审文件
 
 `L2Trainer.learn` 完成后会调用 `RuleEngine.auto_review`：只保留 **≥3 个样本、
-置信度 medium 以上**、且能转成 `set_field` 的候选，写到
+置信度 medium 以上**、且能转成规则的候选，写到
 `cache_dir/rule_review_*.json`。没有达标候选时不落文件；待审规则一律
 `enabled: false`，不会自动生效。
 
@@ -127,8 +150,9 @@ ruby tools/rule_review.rb                # 默认 ≥3 / medium
 ruby tools/rule_review.rb --min-count 2  # 放宽阈值
 ```
 
-正式规则表里目前没有任何 `set_field` 规则，所以 `add_box` 的字段改写是空操作，
-不影响现有生成结果（已用 41 个来源回归验证零差异）。
+正式规则表里目前没有任何 `set_field` / `remove_board` / `scope: global` 的
+`add_board` 规则，所以这几条路径对现有生成结果是空操作
+（已用 42 个来源回归验证零差异）。
 
 ### 规则回归验证
 
@@ -142,14 +166,18 @@ ruby tools/compare_regression.rb before.json after.json --allow 本次要修的�
 退化，退出码 1。只比数量不够：这个工具逐块比坐标，位置差 0.01mm 也会报出来。
 纯数据实现（`lib/rule_validator.rb`），不需要 SketchUp，可以放进 CI。
 
+来源集合本身的变化（模型里增删了 DWG）只提示不判失败——那是换了输入，不是规则退化。
+
 ## 当前边界
 
-- 支持 `set` / `add_board` / `set_field` 三类动作
+- 支持 `set` / `add_board` / `remove_board` / `set_field` 四类动作
 - 过程性逻辑（遍历 face、切分线段、补双横线等）仍留在 `CabinetBuilder`，
   它们产出的是**特征**，正好作为规则表的输入
 - 新增规则必须先做试算对比 + 回归，确认零误伤才启用
 - 锚点归纳只覆盖生成端已提供的锚点（`top` / `floor` / `back` / `front` /
   `outer_x0` / `outer_x1` / `t`）；贴内边、贴某块板这类关系仍要人工改
+- 条件归纳只能判断「这个特征在样本库里变不变」，还不能自动组合多个特征
+  （`any` / `not` 目前要人工写）
 
 ## 验证
 

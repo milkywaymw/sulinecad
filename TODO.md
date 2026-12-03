@@ -417,6 +417,19 @@ Geom::Vector3d.new(origin_x + shift_x, origin_y + shift_y,
   `y = t..D-t`，停在背板前侧），不是 350。开放格可见侧板恢复为 `y 18..332`。
   `test_upper_split` 断言改回 332；A/B 回归 42 个来源，只有 v1.46.1 影响过的
   5 个来源回到基线，其余零差异。
+- v1.47.0：按「规则自学习」路线补齐 P1 的三项能力：
+  1. 新增 `remove_board` 动作：命中选择器时不生成这块板。`add_box` 先查删板、
+     再改 `set_field`，两者共用同一个同名板序号（每块板只前进一次）。
+  2. L2 的 `extra` / `missing` 差异分别生成删板 / 补板候选。删板必须有 `where`
+     定位（否则会按板名删全柜），补板带 `scope: "global"`，由 `CabinetBuilder`
+     在主结构生成完后统一追加；内置按 id 调用的规则不受影响。
+  3. 条件归纳只保留「组内恒定、且全库会变化」的特征；候选 ID 改为内容哈希
+     （`l2_set_*` / `l2_remove_*` / `l2_add_*`），重复学习不会整体重编号。
+  `RuleValidator` 把「来源集合变化」降级为提示（换输入不算退化）。
+  实测：`A_C4b97ded1` 加一条删板规则 21→20（见光板消失），加一条 global 补板
+  规则 21→22；不带新规则时 42 个来源逐块零差异。新增/扩展
+  `test_rule_engine`（remove-board、board-actions）、`test_l2_anchors`
+  （conditions、board-actions）。
 
 ## 22. 已确认不做的方向
 
