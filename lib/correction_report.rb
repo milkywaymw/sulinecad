@@ -276,12 +276,30 @@ module Sulinecad
         LoopFinder.collect_edges(definition.entities, nil, segments)
         tol = settings['tolerance_mm'].to_f / MM_PER_INCH
         faces = LoopFinder.find_faces(segments, tol)
+        return nil if faces.empty?
+
         instance = nil
         begin
-          instance = CabinetBuilder.build(faces, settings, [0.0, 0.0, 0.0], segments)
+          instance = build_reference_instance(faces, segments, settings, source)
           CaseLibrary.boards_from_entity(instance)
         ensure
           cleanup_instance(instance) if instance
+        end
+      end
+
+      # 「重新生成」必须和正常生成走同一条路：案例命中时按案例回放，否则走规则。
+      # 否则案例回放出来的柜体永远和参考结果不一致，方向判断会误判成 ambiguous。
+      def build_reference_instance(faces, segments, settings, source)
+        all_points = faces.flatten(1)
+        shift_x = all_points.map { |point| point[0] }.min || 0.0
+        shift_y = all_points.map { |point| point[1] }.min || 0.0
+        cabinet_type = source.respond_to?(:definition) ? CabinetType.from_entity(source) : nil
+        matched = settings['use_cases'] ? CaseLibrary.find(segments, settings, cabinet_type) : nil
+        breakpoints = CaseLibrary.breakpoints_from_segments(segments)
+        if matched
+          CaseLibrary.build(matched, settings, [0.0, 0.0, 0.0], shift_x, shift_y, breakpoints)
+        else
+          CabinetBuilder.build(faces, settings, [0.0, 0.0, 0.0], segments)
         end
       end
 

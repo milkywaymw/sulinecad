@@ -3,6 +3,7 @@
 require 'time'
 require_relative 'threshold_learner'
 require_relative 'generation_trace'
+require_relative 'rule_engine'
 
 module Sulinecad
   # 按用户人工纠正的理想对象构造柜体，按线框特征自动切换三种样式：
@@ -303,40 +304,73 @@ module Sulinecad
         'full_ratio' => Sulinecad::ThresholdLearner.get('full_ratio')
       })
 
+      # 规则数据表的输入：特征（条件判断用）+ 锚点（几何表达式求值用）。
+      # 数值仍由这里的代码计算，规则表只负责「什么条件下选哪个值 / 加哪块板」。
+      rule_features = {
+        'left_strips_empty' => left_strips.empty?,
+        'right_strips_empty' => right_strips.empty?,
+        'has_internal_dividers' => has_internal_dividers,
+        'symmetric_end_bands' => symmetric_end_bands,
+        'wide_left' => wide_left,
+        'wide_right' => wide_right,
+        'split_sides' => split_sides,
+        'inset_left' => inset_left,
+        'inset_right' => inset_right,
+        'wide_top' => wide_top
+      }
+      rule_anchors = {
+        't' => thickness_in,
+        'front' => outer_y0,
+        'back' => depth_in,
+        'outer_x0' => outer_x0,
+        'outer_x1' => outer_x1,
+        'outer_y1' => outer_y1,
+        'left_edge' => left_edge,
+        'right_edge' => right_edge,
+        'top_x0' => top_x0,
+        'top_x1' => top_x1,
+        'top_bottom' => top_bottom,
+        'top_bottom_t' => top_bottom + thickness_in,
+        'band_x0' => inset_left ? left_edge : outer_x0,
+        'band_x1' => inset_right ? right_edge : outer_x1,
+        'bottom_band' => bottom_band,
+        'bottom_band_top' => outer_y0 + bottom_band
+      }
+      Sulinecad::RuleEngine.context = { 'features' => rule_features, 'anchors' => rule_anchors }
+
       # 单侧侧边线且无内部竖分隔（单开间）时，缺侧那边背板贴外框边缘；
-      # 多开间或两侧都缺（无内边线样式）仍用内边。
-      back_x0 = left_strips.empty? && !right_strips.empty? && !has_internal_dividers ? outer_x0 : left_edge
+      # 多开间或两侧都缺（无内边线样式）仍用内边。判定已搬到 sulinecad_rules.json。
+      back_x0 = Sulinecad::RuleEngine.value(
+        'back_panel_inset', rule_features, rule_anchors, default: left_edge
+      )
       add_box(entities, back_x0, right_edge,
               depth_in - thickness_in, depth_in,
               outer_y0, back_top, '背板')
-      if wide_top
-        # 侧板通高覆盖顶部时，顶部前饰条与结构板都要收进两侧板内边；
-        # 否则（侧板止于顶横板下沿）前饰条仍可通宽覆盖边框。左右分别判断。
-        trim_x0 = top_x0
-        trim_x1 = top_x1
-        add_box(entities, trim_x0, trim_x1, outer_y0, thickness_in,
-                top_bottom, outer_y1, '前饰条')
-        # 侧板被贯穿横线分段时，后层顶横板覆盖侧板厚度（从侧板外边起）；
-        # 未分段时仍按 inset 收进侧板内边（组件-20261202-225119 纠正）。
-        tx0 = if wide_left && split_sides
-                left_edge - thickness_in
-              else
-                wide_left ? (inset_left ? left_edge : left_edge - thickness_in) : top_x0
-              end
-        tx1 = wide_right ? (inset_right ? right_edge : right_edge + thickness_in) : top_x1
-        add_box(entities, tx0, tx1, thickness_in, depth_in,
-                top_bottom, top_bottom + thickness_in, '横向板')
-      else
-        add_box(entities, top_x0, top_x1, outer_y0, depth_in,
-                top_bottom, outer_y1, '横向板')
+      # 顶部结构：侧板通高时前饰条 + 后层顶横板，侧板止于顶横板下沿时只有通宽横板。
+      # 左右内缩的多级判断与板件几何都在规则表里。
+      tx0 = Sulinecad::RuleEngine.choose(
+        %w[top_board_x0_split top_board_x0_inset top_board_x0_wide],
+        rule_features, rule_anchors, default: top_x0
+      )
+      tx1 = Sulinecad::RuleEngine.choose(
+        %w[top_board_x1_inset top_board_x1_wide],
+        rule_features, rule_anchors, default: top_x1
+      )
+      rule_anchors['top_board_x0'] = tx0
+      rule_anchors['top_board_x1'] = tx1
+      Sulinecad::RuleEngine.boards(
+        rule_features, rule_anchors,
+        ids: %w[top_trim_wide top_board_wide top_board_normal]
+      ).each do |spec|
+        add_box(entities, spec['x0'], spec['x1'], spec['y0'], spec['y1'],
+                spec['z0'], spec['z1'], spec['name'])
       end
 
-      # 上下端带对称时，底部带做下前饰条（落地柜不需要底板）。
-      if symmetric_end_bands
-        band_x0 = inset_left ? left_edge : outer_x0
-        band_x1 = inset_right ? right_edge : outer_x1
-        add_box(entities, band_x0, band_x1, outer_y0, thickness_in,
-                outer_y0, outer_y0 + bottom_band, '前饰条')
+      # 上下端带对称时，底部带做下前饰条（落地柜不需要底板）。判定与几何都在规则表里。
+      Sulinecad::RuleEngine.boards(rule_features, rule_anchors,
+                                   ids: ['bottom_band_trim']).each do |spec|
+        add_box(entities, spec['x0'], spec['x1'], spec['y0'], spec['y1'],
+                spec['z0'], spec['z1'], spec['name'])
       end
 
       if has_side_strips
@@ -759,8 +793,31 @@ module Sulinecad
           top = full_width_splits.select { |y| y > line[:y] + tol }.min || top_bottom
           add_box(entities, line[:x0], line[:x1], thickness_in, depth_in - thickness_in,
                   line[:y], line[:y] + thickness_in, '')
-          add_box(entities, line[:x0], line[:x1], outer_y0, thickness_in,
-                  line[:y], top, '', thin_material)
+          # 上半开间若被内部竖线分成多列，按列拆成多块薄板；整块会跨过竖分隔，
+          # 和 CAD 的逐列门板不一致（A_C58ec5a76：酒柜上部三列被并成一块）。
+          upper_faces = faces.select do |face|
+            (min_y(face) - line[:y]).abs <= tol &&
+              span_y(face) > thickness_in &&
+              max_x(face) > line[:x0] + tol && min_x(face) < line[:x1] - tol
+          end.sort_by { |face| min_x(face) }
+          if upper_faces.empty?
+            add_box(entities, line[:x0], line[:x1], outer_y0, thickness_in,
+                    line[:y], top, '', thin_material)
+          else
+            cursor = line[:x0]
+            upper_faces.each do |face|
+              fx0 = min_x(face)
+              fx1 = max_x(face)
+              # 未被上面开间覆盖的空隙仍补整高薄板，保持原来的整段覆盖。
+              add_box(entities, cursor, fx0, outer_y0, thickness_in,
+                      line[:y], top, '', thin_material) if fx0 > cursor + tol
+              add_box(entities, fx0, fx1, outer_y0, thickness_in,
+                      line[:y], [max_y(face), top].min, '', thin_material)
+              cursor = [cursor, fx1].max
+            end
+            add_box(entities, cursor, line[:x1], outer_y0, thickness_in,
+                    line[:y], top, '', thin_material) if cursor < line[:x1] - tol
+          end
         end
       end
 
@@ -835,7 +892,11 @@ module Sulinecad
       boards = definition.entities.grep(Sketchup::Group).length
       DebugLog.log("cabinet #{name}: side_strips=#{has_side_strips} left=#{left_width * MM_PER_INCH}mm " \
                    "right=#{right_width * MM_PER_INCH}mm boards=#{boards}")
+      Sulinecad::RuleEngine.clear_context
       instance
+    rescue StandardError
+      Sulinecad::RuleEngine.clear_context
+      raise
     end
 
     # 重复/部分重叠的线段围出的闭合矩形（CAD 里单独画的门板 / 抽屉面）。
@@ -886,7 +947,15 @@ module Sulinecad
       rects.uniq
     end
 
+    # 统一入口：先按规则表改写坐标，再交给原始建板逻辑。
     def self.add_box(entities, x0, x1, y0, y1, z0, z1, name, material = nil)
+      coords = Sulinecad::RuleEngine.apply_fields(
+        name, [x0, x1, y0, y1, z0, z1], Sulinecad::RuleEngine.context
+      )
+      add_box_raw(entities, *coords, name, material)
+    end
+
+    def self.add_box_raw(entities, x0, x1, y0, y1, z0, z1, name, material = nil)
       return nil if x1 <= x0 || y1 <= y0 || z1 <= z0
       # 同一位置、同名板件只保留一块：不同分支重复计算时避免叠出重复板
       # （A_C8a4fcb18 纠正：同一面竖线补了两块完全相同的见光板）。
@@ -918,7 +987,7 @@ module Sulinecad
         b = group.bounds
         bounds = [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]
                  .map { |v| (v * MM_PER_INCH).round(2) }
-        location = caller_locations(1, 1).first
+        location = caller_locations(2, 1).first
         source = location ? "#{File.basename(location.path)}:#{location.lineno}" : nil
         Sulinecad::GenerationTrace.board(name, bounds, source)
       end

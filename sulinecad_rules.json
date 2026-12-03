@@ -1,0 +1,160 @@
+{
+  "schema": 1,
+  "note": "规则数据表：代码负责算特征/锚点，这里只负责判断和选几何。enabled=false 可停用某条规则回退原代码。",
+  "rules": [
+    {
+      "id": "back_panel_inset",
+      "type": "set",
+      "enabled": true,
+      "when": {
+        "all": [
+          { "f": "left_strips_empty", "op": "eq", "v": true },
+          { "f": "right_strips_empty", "op": "eq", "v": false },
+          { "f": "has_internal_dividers", "op": "eq", "v": false }
+        ]
+      },
+      "set": { "value": "outer_x0" },
+      "legacy": "cabinet_builder.rb:308 单侧侧边线且无内部竖分隔时背板贴外框边缘"
+    },
+    {
+      "id": "bottom_band_trim",
+      "type": "add_board",
+      "enabled": true,
+      "when": {
+        "all": [
+          { "f": "symmetric_end_bands", "op": "eq", "v": true }
+        ]
+      },
+      "board": {
+        "name": "前饰条",
+        "x0": "band_x0",
+        "x1": "band_x1",
+        "y0": "front",
+        "y1": "t",
+        "z0": "front",
+        "z1": "bottom_band_top"
+      },
+      "legacy": "cabinet_builder.rb:335-340 上下端带对称时底部带做下前饰条"
+    },
+    {
+      "id": "top_board_x0_split",
+      "type": "set",
+      "enabled": true,
+      "when": {
+        "all": [
+          { "f": "wide_left", "op": "eq", "v": true },
+          { "f": "split_sides", "op": "eq", "v": true }
+        ]
+      },
+      "set": { "value": "left_edge - 1t" },
+      "legacy": "cabinet_builder.rb 宽边框且侧板分段时顶横板覆盖左侧板厚度"
+    },
+    {
+      "id": "top_board_x0_inset",
+      "type": "set",
+      "enabled": true,
+      "when": {
+        "all": [
+          { "f": "wide_left", "op": "eq", "v": true },
+          { "f": "inset_left", "op": "eq", "v": true }
+        ]
+      },
+      "set": { "value": "left_edge" },
+      "legacy": "cabinet_builder.rb 宽边框且左侧板通顶时顶横板收进内边"
+    },
+    {
+      "id": "top_board_x0_wide",
+      "type": "set",
+      "enabled": true,
+      "when": {
+        "all": [
+          { "f": "wide_left", "op": "eq", "v": true }
+        ]
+      },
+      "set": { "value": "left_edge - 1t" },
+      "legacy": "cabinet_builder.rb 宽边框但侧板不通顶时顶横板从外边起"
+    },
+    {
+      "id": "top_board_x1_inset",
+      "type": "set",
+      "enabled": true,
+      "when": {
+        "all": [
+          { "f": "wide_right", "op": "eq", "v": true },
+          { "f": "inset_right", "op": "eq", "v": true }
+        ]
+      },
+      "set": { "value": "right_edge" },
+      "legacy": "cabinet_builder.rb 宽边框且右侧板通顶时顶横板收进内边"
+    },
+    {
+      "id": "top_board_x1_wide",
+      "type": "set",
+      "enabled": true,
+      "when": {
+        "all": [
+          { "f": "wide_right", "op": "eq", "v": true }
+        ]
+      },
+      "set": { "value": "right_edge + 1t" },
+      "legacy": "cabinet_builder.rb 宽边框但右侧板不通顶时顶横板覆盖侧板厚度"
+    },
+    {
+      "id": "top_trim_wide",
+      "type": "add_board",
+      "enabled": true,
+      "when": {
+        "all": [
+          { "f": "wide_top", "op": "eq", "v": true }
+        ]
+      },
+      "board": {
+        "name": "前饰条",
+        "x0": "top_x0",
+        "x1": "top_x1",
+        "y0": "front",
+        "y1": "t",
+        "z0": "top_bottom",
+        "z1": "outer_y1"
+      }
+    },
+    {
+      "id": "top_board_wide",
+      "type": "add_board",
+      "enabled": true,
+      "when": {
+        "all": [
+          { "f": "wide_top", "op": "eq", "v": true }
+        ]
+      },
+      "board": {
+        "name": "横向板",
+        "x0": "top_board_x0",
+        "x1": "top_board_x1",
+        "y0": "t",
+        "y1": "back",
+        "z0": "top_bottom",
+        "z1": "top_bottom_t"
+      }
+    },
+    {
+      "id": "top_board_normal",
+      "type": "add_board",
+      "enabled": true,
+      "when": {
+        "all": [
+          { "f": "wide_top", "op": "eq", "v": false }
+        ]
+      },
+      "board": {
+        "name": "横向板",
+        "x0": "top_x0",
+        "x1": "top_x1",
+        "y0": "front",
+        "y1": "back",
+        "z0": "top_bottom",
+        "z1": "outer_y1"
+      }
+    }
+  ]
+}

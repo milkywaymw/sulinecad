@@ -10,6 +10,7 @@ require_relative 'lib/cad_source'
 require_relative 'lib/board_semantics'
 require_relative 'lib/loop_finder'
 require_relative 'lib/cabinet_builder'
+require_relative 'lib/rule_engine'
 require_relative 'lib/generation_trace'
 require_relative 'lib/trace_inspector_tool'
 require_relative 'lib/trial_compare'
@@ -28,7 +29,7 @@ require_relative 'ui/settings_dialog'
 require_relative 'ui/board_relations_dialog'
 
 module Sulinecad
-  VERSION = '1.45.1'
+  VERSION = '1.45.8'
   MM_PER_INCH = 25.4
 
   def self.activate
@@ -285,7 +286,7 @@ module Sulinecad
 
     files = %w[
       lib/settings.rb lib/debug_log.rb lib/cabinet_type.rb lib/loop_finder.rb lib/board_relations.rb
-      lib/case_template.rb lib/cabinet_builder.rb lib/clipboard_reader.rb lib/placement_tool.rb
+      lib/case_template.rb lib/cabinet_builder.rb lib/rule_engine.rb lib/clipboard_reader.rb lib/placement_tool.rb
       lib/cad_paste.rb lib/inspector.rb lib/case_library.rb lib/correction_analyzer.rb
       lib/feature_extractor.rb lib/threshold_learner.rb lib/generation_trace.rb
       lib/trace_inspector_tool.rb lib/trial_compare.rb lib/trial_compare_tool.rb

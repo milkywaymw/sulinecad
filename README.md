@@ -106,14 +106,16 @@ SketchUp 插件：把从 AutoCAD 复制粘贴进来的 2D 立面线框，自动�
 - 间距≈板厚的一对局部横线 = 一块横板。
 - 薄板只在「上沿有支撑」时生成。
 
-更完整的说明见 [`docs/DESIGN.md`](docs/DESIGN.md)。
+更完整的说明见 [`docs/DESIGN.md`](docs/DESIGN.md)；规则数据表见 [`docs/RULES_AS_DATA.md`](docs/RULES_AS_DATA.md)。
 
 ## 目录结构
 
 ```
 sulinecad.rb              入口：注册菜单、加载模块
 lib/loop_finder.rb        从边线识别闭合环
-lib/cabinet_builder.rb    柜体板件生成规则
+lib/cabinet_builder.rb    柜体板件生成规则（算特征与锚点）
+lib/rule_engine.rb        规则数据表解释器
+sulinecad_rules.json      条件 → 决策规则表（可自动修改/停用/回滚）
 lib/settings.rb           默认参数与持久化
 lib/clipboard_reader.rb   读取 AutoCAD 剪贴板 DWG
 lib/cad_paste.rb          导入、居中、放置流程
@@ -132,7 +134,7 @@ lib/debug_log.rb          调试日志
 ui/settings_dialog.rb     设置面板
 ui/correction_report_dialog.rb 纠正报告面板
 test/test_plugin.rb       回归测试
-tools/                    离线分析 / 导入脚本（analyze_correction、import_corrections）
+tools/                    离线分析 / 导入脚本（analyze_correction、import_corrections、diagnose_match、rule_proposals、rule_review）
 docs/                     设计文档、修改机制、自学习方向
 TODO.md                   待办 / 已知问题
 ```

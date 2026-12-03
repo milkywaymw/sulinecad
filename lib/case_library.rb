@@ -23,6 +23,12 @@ module Sulinecad
     MM_PER_INCH = 25.4
     BASE_HEIGHT_MM = 317.5
     SCHEMA_VERSION = 1
+    # 列模板签名里边框宽度只做「档位」比较：CAD 里把一条线挪十几毫米不应让
+    # 已经纠正过的柜型失配（例如右端带 470 → 487.5mm）。18/50mm 是结构板厚
+    # 与装饰前饰条，必须区分；更宽的端带按 100mm 分档。
+    BORDER_THIN_MM = 25.0
+    BORDER_BAND_MM = 80.0
+    BORDER_WIDE_BUCKET_MM = 100.0
 
     class << self
       attr_writer :path
@@ -879,15 +885,27 @@ module Sulinecad
               [xa, xb].min <= inner_left && [xa, xb].max >= inner_right
           end
         end
-        left_border = ((xs[1] - xs[0]) * MM_PER_INCH).round(1)
-        right_border = ((xs[-1] - xs[-2]) * MM_PER_INCH).round(1)
-        [zs.length, horizontal, left_border, right_border]
+        left_border = (xs[1] - xs[0]) * MM_PER_INCH
+        right_border = (xs[-1] - xs[-2]) * MM_PER_INCH
+        [zs.length, horizontal, border_bucket(left_border), border_bucket(right_border)]
       end
 
       def column_signature_of(case_data)
-        return case_data['column_signature'] if case_data['column_signature']
+        # 老案例存的是精确边框宽度，直接比较会让「稍微改一点尺寸」失配；
+        # 匹配时统一从签名按档位重算，新旧案例用同一套容差。
         segments = segments_from_signature(case_data['signature'])
-        segments.nil? ? nil : column_signature_from_segments(segments)
+        return column_signature_from_segments(segments) if segments
+
+        case_data['column_signature']
+      end
+
+      # 边框宽度档位：结构板厚 / 装饰端带 / 宽端带（按 100mm 分档）。
+      def border_bucket(width_mm)
+        width = width_mm.to_f
+        return 't' if width <= BORDER_THIN_MM
+        return 'b' if width <= BORDER_BAND_MM
+
+        "w#{(width / BORDER_WIDE_BUCKET_MM).round}"
       end
 
       def template_for(case_data)

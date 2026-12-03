@@ -1,11 +1,14 @@
-# SketchUp 测试/临时模型文件
+# SketchUp 模型 / 临时模型文件
 *.skp
 *.skb
 *.skp~
 
-# 本地配置（可能包含个人设置）
+# 本地配置与私有数据（公开仓库不包含）
 sulinecad_settings.json
 sulinecad_cases.json
+sulinecad_corrections.json
+sulinecad_thresholds.json
+别人的建议.txt
 
 # Ruby / 编辑器临时文件
 *.rb~

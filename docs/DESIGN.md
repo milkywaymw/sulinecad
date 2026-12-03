@@ -52,7 +52,9 @@ CabinetBuilder.build（生成板件）
 | `lib/cad_source.rb` | 识别 CAD 线框来源（名称含 dwg 或 `cad_source` 标记），取可读块名 |
 | `lib/placement_tool.rb` | 鼠标放置工具，`view.draw` 绘制预览，点击落位 |
 | `lib/loop_finder.rb` | 从线段集合识别闭合环，处理端点容差与内环 |
-| `lib/cabinet_builder.rb` | 柜体板件生成规则 |
+| `lib/cabinet_builder.rb` | 柜体板件生成规则；负责算特征与锚点 |
+| `lib/rule_engine.rb` | 规则数据表解释器：条件求值 + set / add_board 动作 |
+| `sulinecad_rules.json` | 规则表（条件 → 决策），可自动修改 / 停用 / 回滚 |
 | `lib/board_semantics.rb` | 板件语义：材质 = `door_material` 判定为门板 |
 | `lib/case_library.rb` | 案例保存/查找/回放；精确签名、拓扑、列模板三级匹配；纠正报告导入 |
 | `lib/board_relations.rb` | 板件关系表达式（锚点、断点、板厚偏移） |
@@ -127,6 +129,8 @@ CabinetBuilder.build（生成板件）
 ### 5.8 单条局部横线
 
 仅在该开间已被横板压掉薄板时，才在该处补一块横板，并在上半开间补薄板，下半保持开放。
+上半开间若被内部竖线分成多列，薄板按列拆开，不并成一整块跨过竖分隔
+（v1.45.8，A_C58ec5a76：酒柜上部三列原本被并成一块）。
 
 **短门上方的开放格（顶柜 2026-12-02 纠正）**：分段侧板时，开间下沿落在单条局部横线上
 （不是柜底、通宽分界或已有横板）→ 该开间是开放搁板，不做门板。这条线正好是下方短门的
@@ -236,8 +240,13 @@ CabinetBuilder.build（生成板件）
 ### 8.3 安全边界
 
 - 拓扑匹配额外校验列模板签名（Z 结构 / 贯通横线 / 左右边框宽），避免「边框 18mm」和「边框 50mm」的同构柜型互相误命中。
+- 边框宽按**档位**比较（v1.45.6）：≤25mm 是结构板厚，26–80mm 是装饰端带，
+  更宽按 100mm 分档。CAD 里把端带从 470mm 挪到 487.5mm 不再让已纠正案例失配；
+  匹配时从签名按档位重算，老案例存的精确宽度不参与比较。
 - 用户手工编辑过关系（`relations_edited`）的案例不再自动升级成断点表达式。
 - 精确签名命中时不使用跨尺寸覆盖，保证同尺寸回放零偏差。
+- 排查「为什么没命中」：`ruby tools/diagnose_match.rb <纠正报告.json | 线框签名>`
+  会打印 library / type / exact / topology / column_template 每一级的拒绝原因。
 
 ## 9. DWG 导入与块/图层
 
@@ -292,13 +301,17 @@ DWG 导入后最外层定义名通常是临时文件名（如 `A_C866bc6e5.dwg`�
 - `CaseLibrary.source_name` / 纠正报告优先取 CAD 块名；旧数据不改模型也能显示
   `衣柜_...`，而不是 `A_xxx.dwg`。
 
-### 9.5 纠正报告的方向与差异分类（v1.38.0）
+### 9.5 纠正报告的方向与差异分类（v1.38.0 / v1.45.7）
 
 导出纠正报告时，插件不再只按 entityID 升序判定方向，而是用当前代码从源线框
 **重新生成**一份柜体，比较两个选中柜体与它的差异数：更接近的是 generated，
 另一个是 corrected。方向自动交换时写入 `analysis.direction` 和 `hints`；
 两者距离相同或重新生成失败时回退到 entityID 顺序，并标为 `ambiguous`。
 生成柜体与重新生成结果差异超过 3 块时给出 `stale_warning`，提示源线框可能已改。
+
+v1.45.7 起，「重新生成」与正常生成走同一条路：案例命中时按案例回放，
+未命中才走规则。否则案例回放出来的柜体永远和参考结果不一致，方向判断会
+误判成 `ambiguous`，报告被判 stale 后无法自动导入。
 
 `CorrectionAnalyzer` 把 diff 分成三类：
 
@@ -341,6 +354,23 @@ ruby tools/import_corrections.rb            # 体检 cache_dir 里的报告
 ruby tools/import_corrections.rb --apply    # 只导入方向可信的报告
 ruby tools/import_corrections.rb --force --apply  # 连老报告也导入（风险自负）
 ```
+
+### 9.8 规则数据表（v1.45.2 – v1.45.5）
+
+为了不依赖 AI 改代码，把「条件 → 决策」从 `cabinet_builder.rb` 搬到
+`sulinecad_rules.json`：`CabinetBuilder` 只算特征和锚点数值，`RuleEngine` 读表判断。
+目前支持三类动作：
+
+- `set`：条件成立时返回指定锚点值，替代代码里的三元判断；
+- `add_board`：条件成立时追加一块板，几何用已有的锚点表达式描述；
+- `set_field`：按板名改写字段（L2 候选专用，默认停用）。
+
+`choose` 按规则顺序取第一个命中的 `set`，用于顶部横板左右内缩等多级判断；
+顶部前饰条 / 横板的生成也已搬进规则表。
+
+规则可单条 `enabled: false` 停用，立即回退原代码路径；L2 学习完成后会自动筛出
+高频候选（≥3 样本、medium 以上）写到待审文件，人工确认后才启用。详见
+[`RULES_AS_DATA.md`](RULES_AS_DATA.md)。
 
 ## 10. 已知限制
 

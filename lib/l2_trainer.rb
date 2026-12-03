@@ -4,6 +4,7 @@ require 'json'
 require 'time'
 require 'tmpdir'
 require_relative 'threshold_learner'
+require_relative 'rule_engine'
 
 module Sulinecad
   # L2 学习流程：把「纠正报告 + 生成依据记录」转成可统计的训练样本，
@@ -345,6 +346,7 @@ module Sulinecad
           'rules' => rules
         }
         save(data.merge('learning' => result))
+        Sulinecad::RuleEngine.auto_review(result) if defined?(Sulinecad::RuleEngine)
         result
       end
 
