@@ -97,6 +97,9 @@ report = Sulinecad::StructuralAnalyzer.analyze(segments, depth_mm: 600)
 
 同层横板被竖隔板切段时按工艺口径合并成**一块连续板**（`continuous: true`，
 分段证据在 `pieces` 里），不再当作拼接；顶板分段仍算真实拼接。
+这条规则已接入生成端（v1.53.0）：`CabinetBuilder` 不再把这种横板生成成中间
+缺 18mm 的两块，而是一块连续板；零厚度分割线也一并合并。
+设置项 `merge_continuous_shelves` 可关闭。
 
 闭合面遍历用均匀网格索引，密集图纸也能秒级完成：2919 条边的整图 0.9s，
 2 万条边的合成网格 0.8s。

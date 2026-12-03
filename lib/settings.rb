@@ -28,6 +28,9 @@ module Sulinecad
       'door_material' => '浅灰',
       # CAD 里同一位置重复画的闭合矩形当作门/抽屉面；关闭后只按开间推断门板。
       'door_from_duplicate_lines' => true,
+      # 同层横板被竖隔板切成两段时合并为一块连续板；并排多柜同高度搁板
+      # 不该连成一块时设为 false。
+      'merge_continuous_shelves' => true,
       'cache_dir' => ''
     }.freeze
 

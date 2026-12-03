@@ -11,7 +11,7 @@ module Sulinecad
         dialog_title: 'Sulinecad 设置',
         preferences_key: 'SulinecadSettings',
         width: 380,
-        height: 600,
+        height: 640,
         resizable: false
       )
       dialog.set_html(html(settings))
@@ -91,6 +91,7 @@ module Sulinecad
           <div class="row"><input id="ignore_inner_loops" type="checkbox" #{settings['ignore_inner_loops'] ? 'checked' : ''}><label for="ignore_inner_loops">过滤细长板厚线（推荐）</label></div>
           <div class="row"><input id="use_cases" type="checkbox" #{settings['use_cases'] ? 'checked' : ''}><label for="use_cases">优先使用案例库（命中时跳过规则推断）</label></div>
           <div class="row"><input id="door_from_duplicate_lines" type="checkbox" #{settings['door_from_duplicate_lines'] ? 'checked' : ''}><label for="door_from_duplicate_lines">重复画的闭合矩形视为门（关闭则只按开间推断）</label></div>
+          <div class="row"><input id="merge_continuous_shelves" type="checkbox" #{settings['merge_continuous_shelves'] ? 'checked' : ''}><label for="merge_continuous_shelves">竖隔板切段的同层横板合并为一块连续板</label></div>
           <div class="row"><input id="auto_reload" type="checkbox" #{settings['auto_reload'] ? 'checked' : ''}><label for="auto_reload">源码变化时自动热重载（开发用）</label></div>
           <label>最小单元格边长（mm）</label>
           <input id="min_dimension_mm" type="number" min="0" value="#{value.call('min_dimension_mm')}">
@@ -116,6 +117,7 @@ module Sulinecad
                 ignore_inner_loops: q('ignore_inner_loops').checked,
                 use_cases: q('use_cases').checked,
                 door_from_duplicate_lines: q('door_from_duplicate_lines').checked,
+                merge_continuous_shelves: q('merge_continuous_shelves').checked,
                 auto_reload: q('auto_reload').checked,
                 min_dimension_mm: parseFloat(q('min_dimension_mm').value),
                 min_area_m2: parseFloat(q('min_area_m2').value)

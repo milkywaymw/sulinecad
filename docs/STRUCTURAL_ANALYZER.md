@@ -208,6 +208,20 @@ ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_t
 但两块板确实拼接」的情况还需要 `BoardAssembly` 来补。接管前先做交叉验证，避免
 「分析对了、生成却改了别的」。
 
+**已接入的一条（v1.53.0）**：连续层板。`CabinetBuilder` 在 `local_strips` 阶段调用
+`merge_continuous_strips`，把同一 y 范围、从左到右相邻的两段横板合并成一段：
+
+```text
+CAD：  [0 .. 491] 18mm竖隔板 [509 .. 1000]
+改前：  中间横板 0..491  +  中间横板 509..1000   （中间缺 18mm）
+改后：  中间横板 0..1000                          （一块连续板）
+```
+
+两段直接相接（零厚度分割线）同样合并；间隔更大、不同层、两段重叠都不合并。
+设置项 `merge_continuous_shelves` 默认开启。
+42 个真实来源 A/B 对比 **0 处变化**（现有图纸没有这种切段横板）。
+其余结构结论仍只做识别与验证，不接管生成。
+
 ## 交叉验证（分析 vs 生成）
 
 `lib/structure_cross_check.rb` 把两边的结论放在一起比：
@@ -251,7 +265,11 @@ ruby -e 'load "test/test_structure_cross_check.rb"; puts $su_structure_cross_che
 - 板件判定依赖正立面窄带启发式，斜线、异形板、非常规比例需要更多规则；
 - 「开放空间 vs 门板」只按层板关系推断，最终仍需门板材质/规则确认；
 - 拼接只识别「同一条线上相邻」，不判断对接/搭接/连接件等工艺；
-- 尚未接管 `CabinetBuilder`；现有生成结果不受影响。
+- 只有「连续层板」这一条已接入 `CabinetBuilder`（v1.53.0），其余结构结论仍不接管生成；
+- 竖隔板本身目前不会单独生成板件（只在门板/开放格交界处补 `见光板`），
+  连续层板跨过的是图中画的隔板位置；
+- `LoopFinder` 在 SketchUp 自带的 Ruby 3.2.2 下，薄板几何可能产生零长度原子边、
+  吞掉薄面（同一用例在命令行 Ruby 3.3 正常）。生成端用原始线段兜底，分析端待单独修复。
 
 ## 性能（v1.52.0）
 

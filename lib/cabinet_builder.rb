@@ -128,6 +128,8 @@ module Sulinecad
       end
       # 侧板高度直接取侧边线的 Y 跨度：侧边线止于顶横板下沿（如 832）就到 832，
       # 延伸到顶横板区域（如通高 2400）就通高。完全由线框识别，不写死柜高。
+      # 同层横板被竖隔板切成两段时，按工艺口径合并成一块连续板（见方法注释）。
+      local_strips = merge_continuous_strips(local_strips, thickness_in, tol) if merge_shelves?(settings)
       side_strips = left_strips + right_strips
       side_top = side_strips.empty? ? top_bottom : side_strips.map { |face| max_y(face) }.max
       # 左右分别判断：哪一侧的侧边线画到柜顶，该侧侧板就通高，顶横板/前饰条
@@ -1047,5 +1049,68 @@ module Sulinecad
     def self.max_x(face) = face.map { |p| p[0] }.max
     def self.min_y(face) = face.map { |p| p[1] }.min
     def self.max_y(face) = face.map { |p| p[1] }.max
+
+    # 同层横板被竖隔板切段时，工艺口径是「一块连续板」。
+    # CAD 里这类横板会画成两段，中间正好空出一个板厚（竖隔板占位），
+    # 于是生成端会得到两块中间缺 18mm 的横板。这里把这种两段合并成一段：
+    #   条件 = 同一 y 范围 + 从左到右相邻，且 x 间隔是 0（零厚度分割线）
+    #   或一个板厚（竖隔板占位），都在容差内。
+    # 间隔更大的两段不动，避免把真正分开的两块搁板粘在一起。
+    def self.merge_continuous_strips(strips, thickness_in, tol)
+      return strips if strips.length < 2
+      return strips if thickness_in <= 0 || tol <= 0
+
+      groups = strips.group_by do |strip|
+        [(strip[:y0] / tol).round, (strip[:y1] / tol).round]
+      end
+      heads = {}
+      consumed = {}
+      groups.each_value do |group|
+        sorted = group.sort_by { |strip| strip[:x0] }
+        chain = []
+        flush = lambda do
+          next if chain.empty?
+
+          if chain.length > 1
+            merged = chain.first.merge
+            merged[:x1] = chain.last[:x1]
+            heads[chain.first.object_id] = merged
+            chain.drop(1).each { |strip| consumed[strip.object_id] = true }
+          end
+          chain = []
+        end
+        sorted.each do |strip|
+          if chain.empty?
+            chain << strip
+          else
+            # 两种切段方式都算连续板：直接相接（零厚度分割线，gap≈0）、
+            # 或中间正好空出一个板厚（竖隔板占位，gap≈板厚）。更大的间隔
+            # 是真正分开的两块搁板，不合并。
+            gap = strip[:x0] - chain.last[:x1]
+            if gap >= -tol && gap <= thickness_in + tol
+              chain << strip
+            else
+              flush.call
+              chain << strip
+            end
+          end
+        end
+        flush.call
+      end
+
+      # 保持原有顺序：合并后的板放在链首的位置。
+      strips.each_with_object([]) do |strip, out|
+        next if consumed[strip.object_id]
+
+        out << (heads[strip.object_id] || strip)
+      end
+    end
+
+    # 设置项 merge_continuous_shelves：默认开启；设为 false 可关闭合并，
+    # 用于一张图里并排多个柜体、同高度搁板不该连成一块的场合。
+    def self.merge_shelves?(settings)
+      value = settings['merge_continuous_shelves']
+      value.nil? ? true : value != false
+    end
   end
 end

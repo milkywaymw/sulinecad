@@ -484,6 +484,19 @@ Geom::Vector3d.new(origin_x + shift_x, origin_y + shift_y,
      交叉验证 400 条边上限改为语义门槛（排除整图平面图），不再是性能保护。
   Golden Test 扩到 22 项，新增 `continuous-shelf` / `continuous-zero-split` /
   `merge-toggle`。
+- v1.53.0：**连续层板接入生成端**。`CabinetBuilder` 在 `local_strips` 阶段调用
+  `merge_continuous_strips`：同一 y 范围、从左到右相邻的两段横板合并成一段，
+  只生成一块板。两种切段都算连续板——两段直接相接（零厚度分割线），或中间
+  正好空一个板厚（竖隔板占位）；后者改前是两块中间缺 18mm 的 `中间横板`。
+  间隔更大、不同层、两段重叠都不合并；设置项 `merge_continuous_shelves`
+  默认开启，可在设置面板关闭（并排多柜同高度搁板不该连成一块时）。
+  42 个真实来源 A/B 对比 **0 处变化**：现有图纸没有这种被竖隔板切段的横板，
+  所以只影响确实出现该几何的图。新增纯数据测试 `test/test_continuous_shelves.rb`
+  （8 项）。
+- 待验证（v1.53.0 发现，未修）：SketchUp 自带 Ruby 3.2.2 下 `LoopFinder` 对薄板
+  几何会产生零长度原子边、吞掉薄面（合成 10 线用例 5 面，命令行 Ruby 3.3 为 7 面）。
+  在 `indices.each_cons(2)` 里跳过 `u == v` 可修，但会改变 6 个真实来源的板件结果，
+  并让 2 个来源的侧板交叉验证失败，需要单独版本逐个确认后再合并。
 
 ## 22. 已确认不做的方向
 
