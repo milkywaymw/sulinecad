@@ -95,6 +95,10 @@ report = Sulinecad::StructuralAnalyzer.analyze(segments, depth_mm: 600)
 在 SketchUp 里选中 CAD 线框，菜单 **扩展程序 → Sulinecad → 结构分析预览** 可只读叠加
 显示：蓝=板件、橙=拼接、白=正面、绿=开放、红=歧义；`Esc` 退出，不改模型。
 
+**结构交叉验证**：菜单 **扩展程序 → Sulinecad → 结构交叉验证** 会对模型里的每个 DWG
+源临时生成柜体，比对「分析端侧板缝」与「生成端侧板断点」，然后立即删除临时柜体。
+用于确认理解端和生成端没有各说各话；也可以只选中一个源，只验证它。
+
 ### 设置
 
 **扩展程序 → Sulinecad → 设置…**
@@ -137,6 +141,8 @@ sulinecad.rb              入口：注册菜单、加载模块
 lib/loop_finder.rb        从边线识别闭合环
 lib/structural_analyzer.rb 结构理解：板件 / 拼接 / 正面区域 / 开放空间（纯数据）
 lib/structure_preview_tool.rb 结构理解结果的只读视口预览
+lib/structure_cross_check.rb 分析结论 ↔ 生成板件的侧板拼接交叉验证（纯数据）
+lib/structure_cross_check_runner.rb 在模型里批量跑交叉验证（临时生成后删除）
 lib/cabinet_builder.rb    柜体板件生成规则（算特征与锚点）
 lib/rule_engine.rb        规则数据表解释器
 sulinecad_rules.json      条件 → 决策规则表（可自动修改/停用/回滚）

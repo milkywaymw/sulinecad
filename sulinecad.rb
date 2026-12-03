@@ -11,6 +11,8 @@ require_relative 'lib/board_semantics'
 require_relative 'lib/loop_finder'
 require_relative 'lib/structural_analyzer'
 require_relative 'lib/structure_preview_tool'
+require_relative 'lib/structure_cross_check'
+require_relative 'lib/structure_cross_check_runner'
 require_relative 'lib/cabinet_builder'
 require_relative 'lib/rule_engine'
 require_relative 'lib/generation_trace'
@@ -32,7 +34,7 @@ require_relative 'ui/settings_dialog'
 require_relative 'ui/board_relations_dialog'
 
 module Sulinecad
-  VERSION = '1.49.0'
+  VERSION = '1.50.0'
   MM_PER_INCH = 25.4
 
   def self.activate
@@ -291,6 +293,7 @@ module Sulinecad
       lib/settings.rb lib/debug_log.rb lib/cabinet_type.rb lib/loop_finder.rb lib/board_relations.rb
       lib/structural_analyzer.rb
       lib/structure_preview_tool.rb
+      lib/structure_cross_check.rb lib/structure_cross_check_runner.rb
       lib/case_template.rb lib/cabinet_builder.rb lib/rule_engine.rb lib/clipboard_reader.rb lib/placement_tool.rb
       lib/cad_paste.rb lib/inspector.rb lib/case_library.rb lib/correction_analyzer.rb
       lib/feature_extractor.rb lib/threshold_learner.rb lib/generation_trace.rb
@@ -345,6 +348,11 @@ module Sulinecad
         $sulinecad_submenu.add_item(structure_preview_command_obj)
         $sulinecad_added_commands[:structure_preview] = true
         DebugLog.log('reload: added 结构分析预览 to existing menu')
+      end
+      unless $sulinecad_added_commands[:structure_cross_check]
+        $sulinecad_submenu.add_item(structure_cross_check_command_obj)
+        $sulinecad_added_commands[:structure_cross_check] = true
+        DebugLog.log('reload: added 结构交叉验证 to existing menu')
       end
     end
 
@@ -410,6 +418,24 @@ module Sulinecad
     cmd.menu_text = '结构分析预览'
     cmd.status_bar_text = '选中 CAD 线框，预览结构理解结果（蓝=板件 橙=拼接 白=正面 绿=开放）'
     cmd.tooltip = '结构分析预览（只读，不修改模型）'
+    cmd.set_validation_proc { Sketchup.active_model ? MF_ENABLED : MF_DISABLED }
+    cmd
+  end
+
+  # 「结构交叉验证」命令：对模型里的 DWG 源临时生成柜体，比对分析与生成的分段。
+  def self.structure_cross_check_command_obj
+    cmd = UI::Command.new('结构交叉验证') do
+      results = StructureCrossCheckRunner.run do |index, total, name|
+        Sketchup.status_text = "结构交叉验证 #{index + 1}/#{total}：#{name}"
+      end
+      Sketchup.status_text = ''
+      summary = StructureCrossCheckRunner.summary(results)
+      DebugLog.log(summary)
+      UI.messagebox(summary)
+    end
+    cmd.menu_text = '结构交叉验证'
+    cmd.status_bar_text = '比对结构分析结论与实际生成板件（临时生成后立即删除）'
+    cmd.tooltip = '结构交叉验证（只读，不保留临时柜体）'
     cmd.set_validation_proc { Sketchup.active_model ? MF_ENABLED : MF_DISABLED }
     cmd
   end
@@ -504,6 +530,7 @@ module Sulinecad
     trace_inspector_command = trace_inspector_command_obj
     trial_compare_command = trial_compare_command_obj
     structure_preview_command = structure_preview_command_obj
+    structure_cross_check_command = structure_cross_check_command_obj
     l2_import_command = l2_import_command_obj
     l2_capture_command = l2_capture_command_obj
     l2_summary_command = l2_summary_command_obj
@@ -533,6 +560,7 @@ module Sulinecad
     commands[:trace_inspector] = trace_inspector_command
     commands[:trial_compare] = trial_compare_command
     commands[:structure_preview] = structure_preview_command
+    commands[:structure_cross_check] = structure_cross_check_command
     commands[:l2_import] = l2_import_command
     commands[:l2_capture] = l2_capture_command
     commands[:l2_summary] = l2_summary_command
@@ -552,6 +580,7 @@ module Sulinecad
     submenu.add_item(trace_inspector_command)
     submenu.add_item(trial_compare_command)
     submenu.add_item(structure_preview_command)
+    submenu.add_item(structure_cross_check_command)
     submenu.add_item(l2_import_command)
     submenu.add_item(l2_capture_command)
     submenu.add_item(l2_summary_command)
@@ -563,9 +592,10 @@ module Sulinecad
     $sulinecad_submenu = submenu
     $sulinecad_added_commands = {
       trace: true, trace_inspector: true, trial_compare: true,
-      structure_preview: true, l2_import: true, l2_capture: true, l2_summary: true
+      structure_preview: true, structure_cross_check: true,
+      l2_import: true, l2_capture: true, l2_summary: true
     }
-    DebugLog.log("register_ui: registered 16 commands under Plugins/Sulinecad")
+    DebugLog.log("register_ui: registered 17 commands under Plugins/Sulinecad")
   end
 end
 

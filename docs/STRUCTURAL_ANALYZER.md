@@ -167,10 +167,48 @@ ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_t
 但两块板确实拼接」的情况还需要 `BoardAssembly` 来补。接管前先做交叉验证，避免
 「分析对了、生成却改了别的」。
 
+## 交叉验证（分析 vs 生成）
+
+`lib/structure_cross_check.rb` 把两边的结论放在一起比：
+
+- **分析端**：每条 `*_side_panel` 拼接缝的高度；
+- **生成端**：`左侧板` / `右侧板` 相邻板件的断点高度（宽边框拆 18mm 前饰条 +
+  18mm 结构板时，按 X 范围分组，断点取并集）。
+
+判定只看侧板拼接，不比较板件总数：
+
+| 情况 | 结论 |
+| --- | --- |
+| 分析有缝、生成没断开 | `joint_not_generated`（生成端漏拆） |
+| 生成断开、分析没有缝 | `split_not_analyzed`（生成端多拆） |
+| 分析识别到侧板、生成 0 块 | `side_missing`（生成端漏板） |
+| 分析没识别到侧板 | 跳过断点比较（生成端可能补了图中未画的内边线） |
+
+`panel_assembly`（同层横板被竖板切成两段）**不算**侧板拼接，不参与比较——
+它到底是「一整块层板」还是「两块层板」，要靠柜体分隔/门板规则确认。
+
+SketchUp 里：**扩展程序 → Sulinecad → 结构交叉验证**。对每个 DWG 源临时生成
+柜体、比对、立即删除，模型保持原样；也可只选中一个源验证单个柜体。
+实现是 `lib/structure_cross_check_runner.rb`。
+
+```ruby
+result = Sulinecad::StructureCrossCheck.check(segments_mm, boards)
+Sulinecad::StructureCrossCheck.report(result)
+```
+
+纯数据测试（7 项）：
+
+```bash
+ruby -e 'load "test/test_structure_cross_check.rb"; puts $su_structure_cross_check_test_result'
+# PASS consistent | PASS merged-side | PASS extra-split | PASS tolerance |
+# PASS empty | PASS ignore-panel-assembly | PASS report
+```
+
 ## 当前局限
 
 - 只解析 DXF 的 `LINE`，不支持 `LWPOLYLINE` / `POLYLINE` / 圆弧 / 块参照；
 - 板件判定依赖正立面窄带启发式，斜线、异形板、非常规比例需要更多规则；
+- 闭合面遍历在密集整图（上千条边）上会明显变慢；交叉验证默认跳过超过 400 条边的源；
 - 「开放空间 vs 门板」只按层板关系推断，最终仍需门板材质/规则确认；
 - 拼接只识别「同一条线上相邻」，不判断对接/搭接/连接件等工艺；
 - 尚未接管 `CabinetBuilder`；现有生成结果不受影响。
