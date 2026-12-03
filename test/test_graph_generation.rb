@@ -3,11 +3,12 @@
 # 结构图 → 生成端拆板指令测试（纯数据，不需要模型）：
 #   load '<项目目录>/test/test_graph_generation.rb'; $su_graph_generation_test_result
 #
-# 验证 M3-1 的翻译层：
+# 验证 M3-1 / M3-2 的翻译层：
 #   - 侧板上下拼接 → 左右拆分位置；
 #   - 顶板沿 X 拼接 → 每段真实范围；
 #   - 与已有边界去重，同一块板不会被拆两次；
-#   - 没有拼接时不产生任何指令（不能凭空拆板）。
+#   - 没有拼接时不产生任何指令（不能凭空拆板）；
+#   - 空间边界 enclosure_regions：区域包围盒 + 四边证据 + board_missing。
 
 root = File.expand_path('..', __dir__) + '/'
 load root + 'lib/graph_generation.rb'
