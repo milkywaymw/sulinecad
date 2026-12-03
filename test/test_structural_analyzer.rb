@@ -364,6 +364,16 @@ module StructuralAnalyzerTest
     assert(ids_report['counts'] == counts, '加入 entity_id 不应改变统计结果')
     results << 'PASS entity-evidence'
 
+    # 25) 结构图：板件 / 拼接 / 区域连成可查询的关系图
+    graph = report['graph']
+    assert(graph, '报告缺少 graph')
+    assert(graph['counts']['boards'] == 6, "结构图板件节点错误：#{graph['counts'].inspect}")
+    assert(graph['counts']['joints'] == 1, '结构图拼接边错误')
+    assert(graph['components'].length == 1, "结构图连通块错误：#{graph['components'].inspect}")
+    assert(ids_report['graph']['counts']['boards'] == 6, '加入 entity_id 后结构图节点数变化')
+    assert(Sulinecad::StructuralGraph.summary(graph).include?('结构图'), '结构图摘要缺失')
+    results << 'PASS structural-graph'
+
     results.join(' | ')
   end
 

@@ -151,7 +151,8 @@ report = Sulinecad::StructuralAnalyzer.analyze(segments, depth_mm: 600)
 - 间距≈板厚的一对局部横线 = 一块横板。
 - 薄板只在「上沿有支撑」时生成。
 
-更完整的说明见 [`docs/DESIGN.md`](docs/DESIGN.md)；规则数据表见 [`docs/RULES_AS_DATA.md`](docs/RULES_AS_DATA.md)。
+更完整的说明见 [`docs/DESIGN.md`](docs/DESIGN.md)；规则数据表见 [`docs/RULES_AS_DATA.md`](docs/RULES_AS_DATA.md)；
+下一步计划与里程碑见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
 
 ## 目录结构
 
@@ -159,6 +160,7 @@ report = Sulinecad::StructuralAnalyzer.analyze(segments, depth_mm: 600)
 sulinecad.rb              入口：注册菜单、加载模块
 lib/loop_finder.rb        从边线识别闭合环
 lib/structural_analyzer.rb 结构理解：板件 / 拼接 / 正面区域 / 开放空间（纯数据）
+lib/structural_graph.rb   结构图：板件 / 区域 / 拼接组件的接触、拼接、围合、包含关系（纯数据）
 lib/structure_preview_tool.rb 结构理解结果的只读视口预览
 lib/structure_cross_check.rb 分析结论 ↔ 生成板件的侧板拼接交叉验证（纯数据）
 lib/structure_cross_check_runner.rb 在模型里批量跑交叉验证（临时生成后删除）

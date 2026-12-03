@@ -16,9 +16,11 @@
 
 ```
 lib/structural_analyzer.rb      结构理解引擎（纯 Ruby，不依赖 SketchUp）
+lib/structural_graph.rb         结构图：接触 / 拼接 / 围合 / 包含（纯数据）
 lib/loop_finder.rb              复用：端点合并、T 型交点切分、平面闭合面遍历
 tools/analyze_dxf.rb            离线 CLI：DXF → 结构报告
 test/test_structural_analyzer.rb Golden Test 001（纯数据，不需要模型）
+test/test_structural_graph.rb   结构图测试（纯数据，不需要模型）
 ```
 
 `LoopFinder.find_faces` 已经解决了「CAD 线条在 T 型交点处未打断」的问题，所以
@@ -95,7 +97,9 @@ Sulinecad::StructurePreview.run                # 分析并进入预览
   "openings": [ { "type": "open",   "x0": 1500, "x1": 2000, "y0": 780, "y1": 1230, "width": 500, "height": 450, "handles": ["..."] } ],
   "counts":   { "segments": 19, "faces": 17, "boards": 6, "shelves": 3, "tops": 1,
                 "side_parts": 2, "facades": 8, "openings": 3, "assemblies": 1, "joints": 1 },
-  "uncertainties": [ { "kind": "facade", "face": 3, "reason": "正面区域：是门扇还是封板，需要门板材质/规则确认" } ]
+  "uncertainties": [ { "kind": "facade", "face": 3, "reason": "正面区域：是门扇还是封板，需要门板材质/规则确认" } ],
+  "graph":    { "schema": 1, "nodes": ["..."], "edges": ["..."], "components": ["..."],
+                "enclosures": ["..."], "warnings": ["..."], "counts": { "boards": 6, "joints": 1 } }
 }
 ```
 
@@ -176,6 +180,79 @@ CAD 图层能直接说明构件语义时，按「块名 → 图层 → 几何」
 拼接分组也改了：左右侧板按 `left_side` / `right_side` 分组，而不是按精确
 `x0..x1`。这样 50mm + 150mm 两段仍归到同一侧，缝位置照常输出。
 
+## 结构图（v1.56.0）
+
+分析结果里的 `graph` 把这些列表连成可查询的关系图（`lib/structural_graph.rb`，
+纯数据）。它只「描述关系」，不参与生成决策。
+
+### 节点
+
+| type | 含义 | id |
+| --- | --- | --- |
+| `board` | 板件 | 板件 `id`（如 `b1`） |
+| `facade` | 正面区域 | `f<face>` |
+| `opening` | 开放空间 | `o<face>` |
+| `assembly` | 拼接组件 | `a<n>` |
+
+节点带 `bbox`、`subtype`（板件类型 / 门扇 / 开放）、`evidence`（`handles` +
+`entity_ids`）。板件节点另有 `continuous`。
+
+### 关系（edge）
+
+| type | 含义 | 说明 |
+| --- | --- | --- |
+| `contact` | 板件接触 | 边贴边或角相接；完全重叠记为 `kind: overlap` 并出告警 |
+| `joint` | 拼接 | 复用 `assemblies.joints`，带 `axis` / `position` / `assembly` |
+| `bounds` | 空间边界 | 某空间的左 / 右 / 底 / 顶由哪块板围成，带 `side` |
+| `member` | 拼接成员 | 拼接组件 → 成员板件 |
+| `inside` | 包含 | 嵌套区域 / 区域内的浮板；**不算边界** |
+
+`enclosures` 逐个空间记录四边：
+
+```json
+{
+  "region": "o6", "type": "opening",
+  "sides": {
+    "left":  { "boards": ["b2"], "handles": ["63","64"], "entity_ids": [] },
+    "right": { "boards": ["b1"], "handles": ["61"], "entity_ids": [] },
+    "bottom": { "boards": [], "handles": ["6A"], "entity_ids": [] },
+    "top":    { "boards": ["b4"], "handles": ["72"], "entity_ids": [] }
+  },
+  "complete": true, "board_complete": false,
+  "missing": [], "board_missing": ["bottom"]
+}
+```
+
+- `complete`：四边至少有一条 CAD 线或一块板；
+- `board_complete`：四边都由板件围成（单线画的隔板只有线段证据，会是 `false`）；
+- `missing` / `board_missing`：缺线 / 缺板的边。
+
+### 连通块与告警
+
+- `components`：按 `contact` / `joint` 求连通块，标出 `isolated`（只有一块板）；
+- `counts`：节点 / 关系 / 连通块 / 空间 / 完整围合等计数；
+- `warnings`：`board_overlap`（板件重叠）、`incomplete_enclosure`（空间边界不全）。
+
+### 查询辅助
+
+```ruby
+graph = report['graph']
+Sulinecad::StructuralGraph.neighbors(graph, 'b1', types: ['contact'])
+Sulinecad::StructuralGraph.component_of(graph, 'b1')
+Sulinecad::StructuralGraph.enclosure_of(graph, 'o6')
+Sulinecad::StructuralGraph.summary(graph)
+```
+
+`StructuralAnalyzer.summary(report)` 会在末尾追加一行结构图摘要。
+
+### 边界与限制
+
+- 嵌套的孤立闭合面用 `inside` 表达，不会重复算成外层空间边界；
+- 单线画的竖隔板不是板件，所以有些空间只有线段证据、没有板件节点；
+- 整图平面图（几千条边）可以分析，但耗时明显高于单个柜体，日常流程用不到；
+- 结构图目前不改变 `CabinetBuilder` 的任何生成结果，接管计划见
+  [`ROADMAP.md`](ROADMAP.md) 的 M3。
+
 ## Golden Test 001
 
 **四开间衣柜 + 右侧三层开放格 + 拼接侧板**（19 条原始 LINE）。
@@ -199,7 +276,8 @@ ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_t
 # PASS not-merged | PASS facades | PASS openings | PASS handles | PASS no-false-joint |
 # PASS dxf | PASS normalize-origin | PASS split-top | PASS split-side |
 # PASS door-layer | PASS facade-uncertain | PASS board-layer | PASS swing-annotation |
-# PASS continuous-shelf | PASS continuous-zero-split | PASS merge-toggle | PASS wide-side
+# PASS continuous-shelf | PASS continuous-zero-split | PASS merge-toggle | PASS wide-side |
+# PASS entity-evidence | PASS structural-graph
 ```
 
 反例也覆盖了：没有拼接缝的侧板仍是 **1 块**，不会凭空拆成两块（`PASS no-false-joint`）。
@@ -215,6 +293,9 @@ ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_t
 - **关闭合并**（`PASS merge-toggle`）：`merge_continuous_panels: false` 回到旧行为。
 - **变宽度侧板**（`PASS wide-side`）：右侧下段 50mm、上段 150mm，识别为同一侧
   两段，缝在 2127；同形状但图层是门板时不会被当成侧板。
+- **结构图**（`PASS structural-graph`）：板件 / 拼接 / 区域 / 开放空间的节点与关系
+  计数和金标准一致，加 `entity_id` 不改变图结构；独立测试 `test/test_structural_graph.rb`
+  覆盖接触 / 拼接 / 嵌套 / 门扇 / 连续板 / 查询辅助 / 空输入（8 项）。
 
 ## 与现有生成端的关系
 

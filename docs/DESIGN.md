@@ -507,6 +507,14 @@ T 型交点按线段包围盒查格、求交只比较同格线段并跳过平行
 `facades` / `assemblies` / `joints` 中输出 `entity_ids`，与 DXF 的 `handles` 分开，
 不互相冒充。Golden Test 24 项。
 
+**结构图（v1.56.0）**：`lib/structural_graph.rb` 把分析结果连成一张纯数据关系图。
+节点是板件 / 正面区域 / 开放空间 / 拼接组件，关系分五类：`contact`（边贴边或角相接，
+完全重叠记 `overlap` 告警）、`joint`（拼接，保留轴线、位置与 Handle）、`bounds`
+（空间四边由哪些板 / 哪些 CAD 线围成）、`member`（拼接组件 → 成员板）、`inside`
+（嵌套区域或区域内浮板，不重复算边界）。另有连通块 `components`、空间 `enclosures`
+和 `warnings`。结构图只描述关系，不改变 `CabinetBuilder` 的任何生成结果；接管计划见
+`docs/ROADMAP.md` 的 M3。真实模型 107 个来源批量分析 0 异常，普通柜体单次 < 50ms。
+
 除连续层板规则外，结构分析仍只做识别与验证，不接管生成。
 
 ## 10. 已知限制

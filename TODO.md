@@ -531,6 +531,21 @@ Geom::Vector3d.new(origin_x + shift_x, origin_y + shift_y,
      `persistent_id`；`StructuralAnalyzer` 的 `boards` / `facades` / `assemblies` /
      `joints` / `input` 增加 `entity_ids`，与 DXF 的 `handles` 分开保存、不混用。
      Golden Test 扩到 24 项，新增 `entity-evidence`。
+- v1.56.0：**StructuralGraph 第一阶段（只描述关系，不接管生成）**。
+  新增 `lib/structural_graph.rb`，把 `StructuralAnalyzer` 的列表连成关系图：
+  节点 = 板件 / 正面区域 / 开放空间 / 拼接组件；关系 = `contact`（边贴边、角相接，
+  完全重叠记 `overlap` 告警）/ `joint`（复用拼接结论，带轴线、位置、Handle）/
+  `bounds`（空间四边由哪些板、哪些 CAD 线围成）/ `member`（拼接组件成员）/
+  `inside`（嵌套区域或区域内浮板，不重复算边界）。输出 `nodes` / `edges` /
+  `components`（连通块，标出孤立板）/ `enclosures`（每边板件 + 线段证据，
+  `complete` / `board_complete`）/ `counts` / `warnings`，并接入 `analyze` 报告与
+  `summary`。`neighbors` / `component_of` / `enclosure_of` / `node_of` 提供查询。
+  线段证据改用 5mm 网格索引，避免整图平面图按空间数 × 线段数扫描。
+  新增 `test/test_structural_graph.rb`（8 项），Golden 扩到 25 项（`structural-graph`）。
+  真实模型 107 个 CAD 来源批量分析 **0 异常**，普通柜体单次 < 50ms；最大两张整图
+  平面图（2919 / 4055 边）分别 21s / 42s，只影响整图预览，不影响柜体。
+  **生成端零改动**。同时新增 `docs/ROADMAP.md`（M0–M6 里程碑与 Definition of Done），
+  `docs/WORKFLOW.md` 补充完成标准与任务看板分工。
 
 ## 22. 已确认不做的方向
 

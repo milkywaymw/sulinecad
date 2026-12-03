@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'loop_finder'
+require_relative 'structural_graph'
 
 module Sulinecad
   # 结构理解引擎 v1.0：把 CAD 正立面线框读成「板件 / 拼接 / 正面区域 / 开放空间」，
@@ -87,7 +88,9 @@ module Sulinecad
           'openings' => openings,
           'counts' => counts(segs, faces, boards, assemblies, facades, openings),
           'uncertainties' => uncertainties(boards, facades, options)
-        }
+        }.tap do |report|
+          report['graph'] = StructuralGraph.build(report, segments: segs)
+        end
       end
 
       # 解析 DXF 文本中的 LINE 实体（v1.0 只支持 LINE）。
@@ -152,6 +155,7 @@ module Sulinecad
           lines << "  拼接 #{assembly['role']}: #{Array(assembly['parts']).join(' + ')} @ #{joints}"
         end
         lines << "歧义项 #{Array(report['uncertainties']).length}"
+        lines << StructuralGraph.summary(report['graph']) if report['graph']
         lines.join("\n")
       end
 
@@ -173,7 +177,8 @@ module Sulinecad
             'facades' => 0, 'doors' => 0, 'openings' => 0,
             'assemblies' => 0, 'joints' => 0
           },
-          'uncertainties' => [{ 'kind' => 'input', 'reason' => '没有可用线段' }]
+          'uncertainties' => [{ 'kind' => 'input', 'reason' => '没有可用线段' }],
+          'graph' => StructuralGraph.build({})
         }
       end
 
