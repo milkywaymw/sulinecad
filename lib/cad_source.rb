@@ -25,7 +25,14 @@ module Sulinecad
       def source?(entity)
         return false unless entity.respond_to?(:definition)
 
-        definition = entity.definition
+        definition_source?(entity.definition)
+      rescue StandardError
+        false
+      end
+
+      # 定义本身是否是 CAD 线框来源（不依赖实例）。
+      def definition_source?(definition)
+        return false if definition.nil?
         return true if definition.name.to_s.match?(/dwg/i)
 
         definition.get_attribute('Sulinecad', ATTRIBUTE) == true

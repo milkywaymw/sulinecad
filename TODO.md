@@ -507,6 +507,15 @@ Geom::Vector3d.new(origin_x + shift_x, origin_y + shift_y,
      整面大板（同时贴两边）和 `门板` / `背板` 图层仍排除。
      79 个真实源交叉验证 **78 通过 / 0 不一致 / 1 跳过**（2919 边整图平面图）。
   Golden Test 扩到 23 项，新增 `wide-side`。
+- v1.54.1：**交叉验证的来源发现对齐新导入机制**。`StructureCrossCheckRunner`
+  原来只认「名称以 `.dwg` 结尾 + 根定义直接含 ≥4 条边」：新导入会把根定义改名成
+  CAD 块名（不再含 `.dwg`），嵌套线框的根定义也没有直接边，于是被漏掉。
+  改为 `CadSource.definition_source?`（标记优先，兼容旧名称）+ 递归边数统计；
+  选择集分支同样按 `CadSource` 判定。实测来源 79 → **105** 个（多出 `xxx.dwg#1`
+  这类重命名副本），**103 通过 / 0 不一致 / 2 跳过**（2919 / 4055 边两张整图）。
+  同时补上 `Sulinecad.reload` 漏加载的 `cad_source.rb` / `board_semantics.rb` /
+  `pick_face_tool.rb`，避免改完代码热重载仍跑旧实现；`test/test_cad_source.rb`
+  增加 2 项（嵌套来源 / 交叉验证来源发现）。
 
 ## 22. 已确认不做的方向
 

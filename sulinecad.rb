@@ -34,7 +34,7 @@ require_relative 'ui/settings_dialog'
 require_relative 'ui/board_relations_dialog'
 
 module Sulinecad
-  VERSION = '1.54.0'
+  VERSION = '1.54.1'
   MM_PER_INCH = 25.4
 
   def self.activate
@@ -294,12 +294,14 @@ module Sulinecad
     model.select_tool(nil) if model
 
     files = %w[
-      lib/settings.rb lib/debug_log.rb lib/cabinet_type.rb lib/loop_finder.rb lib/board_relations.rb
+      lib/settings.rb lib/debug_log.rb lib/cabinet_type.rb lib/cad_source.rb lib/loop_finder.rb lib/board_relations.rb
+      lib/board_semantics.rb
       lib/structural_analyzer.rb
       lib/structure_preview_tool.rb
       lib/structure_cross_check.rb lib/structure_cross_check_runner.rb
-      lib/case_template.rb lib/cabinet_builder.rb lib/rule_engine.rb lib/clipboard_reader.rb lib/placement_tool.rb
-      lib/cad_paste.rb lib/inspector.rb lib/case_library.rb lib/correction_analyzer.rb
+      lib/case_template.rb lib/cabinet_builder.rb lib/rule_engine.rb lib/clipboard_reader.rb
+      lib/pick_face_tool.rb lib/placement_tool.rb lib/cad_paste.rb lib/inspector.rb
+      lib/case_library.rb lib/correction_analyzer.rb
       lib/feature_extractor.rb lib/threshold_learner.rb lib/generation_trace.rb
       lib/trace_inspector_tool.rb lib/trial_compare.rb lib/trial_compare_tool.rb
       lib/l2_trainer.rb

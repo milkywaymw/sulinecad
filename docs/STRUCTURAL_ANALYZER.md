@@ -260,8 +260,9 @@ CAD：  [0 .. 491] 18mm竖隔板 [509 .. 1000]
 `panel_assembly`（同层横板被竖板切成两段）**不算**侧板拼接，不参与比较。
 v1.52.0 起这类横板在分析端已按工艺口径合并成一块连续板，`panel_assembly` 不再出现。
 
-SketchUp 里：**扩展程序 → Sulinecad → 结构交叉验证**。对每个 DWG 源临时生成
+SketchUp 里：**扩展程序 → Sulinecad → 结构交叉验证**。对每个 CAD 来源临时生成
 柜体、比对、立即删除，模型保持原样；也可只选中一个源验证单个柜体。
+来源识别走 `CadSource`（兼容旧 `.dwg` 名称，边数按递归统计，嵌套块也能验证）。
 实现是 `lib/structure_cross_check_runner.rb`。
 
 ```ruby
@@ -277,8 +278,10 @@ ruby -e 'load "test/test_structure_cross_check.rb"; puts $su_structure_cross_che
 # PASS empty | PASS ignore-panel-assembly | PASS report
 ```
 
-真实数据（79 个 DWG 源，v1.54.0）：**78 通过、0 不一致、1 跳过**（2919 条边的
-整图平面图，超过 400 条边的语义门槛）。
+真实数据（105 个 CAD 来源，v1.54.1）：**103 通过、0 不一致、2 跳过**（两张整图
+平面图，2919 / 4055 条边，超过 400 条边的语义门槛）。
+来源按 `CadSource` 标记识别（兼容旧 `.dwg` 名称），边数按递归统计，
+改名后的块和只有嵌套线框的根组件不会被漏掉。
 
 ## 当前局限
 

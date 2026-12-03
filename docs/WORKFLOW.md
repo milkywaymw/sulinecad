@@ -6,12 +6,13 @@
 
 | 仓库 / 目录 | 角色 |
 | --- | --- |
-| `milkywaymw/sulinecad`（公开） | v1.20.1 发布镜像（干净、无测试模型） |
-| `milkywaymw/sulinecad-private`（私有） | **当前开发主线 v1.24.x**：含 `test.skp`、案例库、板件关系编辑器 |
-| `D:\3\program\sulinecad-public` | 公开仓库的本地工作目录 |
+| `milkywaymw/sulinecad-private`（私有） | **开发主线**：含 `test.skp`、案例库、板件关系编辑器 |
+| `milkywaymw/sulinecad`（公开） | **评审镜像**：只放源码与文档，每个版本同步一次 |
 | `D:\3\program\sulinecad` | 私有仓库的本地开发目录（当前 `main` 分支） |
+| `D:\3\program\sulinecad-public` | 公开仓库的本地副本 |
 
-> 目前代码在私有仓库主线迭代，公开仓库还是旧版发布镜像；需要发布时再把代码同步到公开仓库（注意不要带去 `test.skp` 和本机路径）。
+> 代码在私有仓库主线迭代；发版后把源码同步到公开仓库。
+> 同步时不要带 `test.skp`、真实 DWG/DXF、案例库 / 纠正库 / 阈值 / 本机设置与路径。
 
 ## 2. 日常修改流程
 
@@ -23,7 +24,7 @@
 ### 2.1 拉取最新
 
 ```powershell
-git -C D:\3\program\sulinecad-public pull
+git -C D:\3\program\sulinecad pull
 ```
 
 ### 2.2 改代码
@@ -73,14 +74,14 @@ git -C D:\3\program\sulinecad-public pull
 
 在 `sulinecad.rb` 修改 `VERSION`：
 
-- 修 bug / 小调整 → `1.20.1` → `1.20.2`
-- 新增功能 → `1.20.2` → `1.21.0`
+- 修 bug / 小调整 → `1.54.0` → `1.54.1`
+- 新增功能 → `1.54.1` → `1.55.0`
 
-### 2.6 提交
+### 2.6 提交（私有仓库）
 
 ```powershell
-git -C D:\3\program\sulinecad-public add -A
-git -C D:\3\program\sulinecad-public commit -m "fix: 修正某条规则" -m "具体说明"
+git -C D:\3\program\sulinecad add <改动文件>
+git -C D:\3\program\sulinecad commit -m "fix: 修正某条规则" -m "具体说明"
 ```
 
 提交信息前缀：
@@ -92,9 +93,26 @@ git -C D:\3\program\sulinecad-public commit -m "fix: 修正某条规则" -m "具
 | `docs:` | 文档 |
 | `chore:` | 杂项 |
 
-### 2.7 推送
+### 2.7 推送（私有仓库）
 
 ```powershell
+git -C D:\3\program\sulinecad `
+  -c http.proxy=http://127.0.0.1:7890 `
+  -c https.proxy=http://127.0.0.1:7890 `
+  push origin main
+```
+
+### 2.7.1 同步到公开镜像
+
+只复制私有仓库里受版本控制的源码 / 文档，排除 `test.skp`、真实图纸、案例库
+（`sulinecad_cases.json` / `sulinecad_corrections.json` / `sulinecad_thresholds.json`）、
+`别人的建议.txt` 与公开版自己的 `.gitignore`：
+
+```powershell
+git -C D:\3\program\sulinecad-public pull
+# 按需把改动文件从私有仓库复制到公开副本，然后：
+git -C D:\3\program\sulinecad-public add <改动文件>
+git -C D:\3\program\sulinecad-public commit -m "sync: 公开版同步到 x.y.z（一句话说明）"
 git -C D:\3\program\sulinecad-public `
   -c http.proxy=http://127.0.0.1:7890 `
   -c https.proxy=http://127.0.0.1:7890 `
@@ -130,6 +148,8 @@ git -C D:\3\program\sulinecad-public `
 1. **把样本放进 `test.skp`**
    - 源线框组件命名保持 `A$Cxxxxxxx.DWG` 形式
    - 正确柜体命名 `组件#N`
+   - 新导入（v1.49 起）会把根定义改名成 CAD 块名并打 `cad_source` 标记；
+     `test_plugin` 的 `CASES` 仍按定义名匹配，写之前先看模型里的实际定义名
 2. **在 `test/test_plugin.rb` 的 `CASES` 追加一行**
 
    ```ruby

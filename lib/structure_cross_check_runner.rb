@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'timeout'
+require_relative 'cad_source'
 require_relative 'structure_cross_check'
 
 module Sulinecad
@@ -42,17 +43,24 @@ module Sulinecad
         end
       end
 
-      # 有选择集时只验证选中的源，否则验证模型里所有 DWG 组件。
+      # 有选择集时只验证选中的源，否则验证模型里所有 CAD 来源定义。
+      #
+      # 来源判定统一走 `CadSource`：新导入的根定义已改名为 CAD 块名（不再含
+      # `.dwg`），只靠名称会漏掉；旧数据仍靠名称里的 dwg 兼容。
+      # 边线数按**递归**统计，根定义只有嵌套块时也能识别。
+      MIN_SOURCE_EDGES = 4
+
       def source_definitions(model)
         selection = model.selection.to_a
         selected = selection.filter_map do |entity|
           definition = entity.respond_to?(:definition) ? entity.definition : nil
-          definition if definition && definition.name =~ /\.dwg$/i
+          definition if definition && CadSource.definition_source?(definition)
         end
         return selected.uniq unless selected.empty?
 
         model.definitions.select do |definition|
-          definition.name =~ /\.dwg$/i && definition.entities.grep(Sketchup::Edge).length >= 4
+          CadSource.definition_source?(definition) &&
+            LoopFinder.collect_edges(definition.entities, nil, []).length >= MIN_SOURCE_EDGES
         end
       end
 
@@ -60,7 +68,7 @@ module Sulinecad
         segments = []
         LoopFinder.collect_edges(definition.entities, nil, segments)
         item = { name: definition.name, segments: segments.length }
-        return item.merge(ok: true, issues: []) if segments.length < 4
+        return item.merge(ok: true, issues: []) if segments.length < MIN_SOURCE_EDGES
         if segments.length > MAX_SEGMENTS
           return item.merge(ok: nil, skipped: 'source_too_large',
                             message: "线框 #{segments.length} 条边，超过 #{MAX_SEGMENTS}，跳过")

@@ -4,13 +4,13 @@
 
 ## 仓库角色
 
-- `milkywaymw/sulinecad`（公开）= **唯一代码源**，所有改动提交到这里。
-- `milkywaymw/sulinecad-private`（私有）= 历史归档 + `test.skp`，不日常修改。
-- 本地工作目录：`D:\3\program\sulinecad-public`。
+- `milkywaymw/sulinecad-private`（私有）= **开发主线**，日常提交都在这里；含 `test.skp`、真实图纸与本机样例。
+- `milkywaymw/sulinecad`（公开）= **评审镜像**，给人看源码与文档；每个版本同步一次，不含 `test.skp`、真实 DWG/DXF、案例库与本地路径。
+- 本地工作目录：私有 `D:\3\program\sulinecad`，公开副本 `D:\3\program\sulinecad-public`。
 
 ## 修改流程
 
-1. 改代码 → 2. 热更新或重启 SketchUp 验证 → 3. 跑回归测试 → 4. 升 `VERSION` → 5. 提交 → 6. 推送。
+1. 改代码（私有仓库）→ 2. 热更新或重启 SketchUp 验证 → 3. 跑回归测试 → 4. 升 `VERSION` → 5. 提交并推送私有 → 6. 同步到公开镜像并推送。
 
 - 回归测试：
   ```ruby
