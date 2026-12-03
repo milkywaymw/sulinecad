@@ -146,10 +146,16 @@ Sulinecad::StructurePreview.run                # 分析并进入预览
 ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_test_result'
 # PASS segments | PASS faces | PASS shelves | PASS top | PASS side-parts | PASS joint |
 # PASS not-merged | PASS facades | PASS openings | PASS handles | PASS no-false-joint |
-# PASS dxf | PASS normalize-origin
+# PASS dxf | PASS normalize-origin | PASS split-top | PASS split-side
 ```
 
 反例也覆盖了：没有拼接缝的侧板仍是 **1 块**，不会凭空拆成两块（`PASS no-false-joint`）。
+
+另外两组几何：
+- **分段顶板**（`PASS split-top`）：顶板沿 X 方向分成两块，输出 1 个 `top_panel`
+  拼接组件 + 1 条 `axis=x` 的缝。
+- **三段侧板**（`PASS split-side`）：侧板被两条横线分成三段，输出 1 个
+  `right_side_panel` 组件 + 2 条缝（800 / 1400）。
 
 ## 与现有生成端的关系
 

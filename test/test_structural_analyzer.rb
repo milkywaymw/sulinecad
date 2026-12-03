@@ -178,6 +178,42 @@ module StructuralAnalyzerTest
            "关闭平移后应保留绝对坐标：#{raw_joint['position']}")
     results << 'PASS normalize-origin'
 
+    # 14) 顶板沿 X 方向拼接：两块板 + 一条竖缝
+    split_top = [
+      { handle: '1', x1: 0.0, y1: 0.0, x2: 2000.0, y2: 0.0 },
+      { handle: '2', x1: 0.0, y1: 1000.0, x2: 2000.0, y2: 1000.0 },
+      { handle: '3', x1: 0.0, y1: 0.0, x2: 0.0, y2: 1000.0 },
+      { handle: '4', x1: 2000.0, y1: 0.0, x2: 2000.0, y2: 1000.0 },
+      { handle: '5', x1: 0.0, y1: 930.0, x2: 2000.0, y2: 930.0 },
+      { handle: '6', x1: 1000.0, y1: 930.0, x2: 1000.0, y2: 1000.0 }
+    ]
+    top_report = Sulinecad::StructuralAnalyzer.analyze(split_top)
+    assert(top_report['counts']['boards'] == 2, '分段顶板应识别为 2 块')
+    assert(top_report['assemblies'].length == 1, '分段顶板应生成 1 个拼接组件')
+    top_joint = top_report['assemblies'].first['joints'].first
+    assert(top_joint['axis'] == 'x' && (top_joint['position'] - 1000.0).abs < 0.01,
+           "顶板拼接位置错误：#{top_joint.inspect}")
+    assert(top_joint['handles'] == ['6'], "顶板拼接 Handle 错误：#{top_joint['handles'].inspect}")
+    results << 'PASS split-top'
+
+    # 15) 侧板分三段：一个组件两条缝
+    split_side = [
+      { handle: '1', x1: 0.0, y1: 0.0, x2: 1000.0, y2: 0.0 },
+      { handle: '2', x1: 0.0, y1: 2000.0, x2: 1000.0, y2: 2000.0 },
+      { handle: '3', x1: 0.0, y1: 0.0, x2: 0.0, y2: 2000.0 },
+      { handle: '4', x1: 1000.0, y1: 0.0, x2: 1000.0, y2: 2000.0 },
+      { handle: '5', x1: 950.0, y1: 0.0, x2: 950.0, y2: 2000.0 },
+      { handle: '6', x1: 950.0, y1: 800.0, x2: 1000.0, y2: 800.0 },
+      { handle: '7', x1: 950.0, y1: 1400.0, x2: 1000.0, y2: 1400.0 }
+    ]
+    side_report = Sulinecad::StructuralAnalyzer.analyze(split_side)
+    assert(side_report['counts']['side_parts'] == 3, '三段侧板应识别为 3 块')
+    side_assembly = side_report['assemblies'].first
+    assert(side_assembly['role'] == 'right_side_panel', '三段侧板拼接角色错误')
+    positions = side_assembly['joints'].map { |j| j['position'] }
+    assert(positions == [800.0, 1400.0], "侧板拼接位置错误：#{positions.inspect}")
+    results << 'PASS split-side'
+
     results.join(' | ')
   end
 
