@@ -19,6 +19,8 @@ module Sulinecad
   module RuleEngine
     SCHEMA_VERSION = 1
     COORD_FIELDS = %w[x0 x1 y0 y1 z0 z1].freeze
+    # 板件选择器按坐标筛板时的容差：0.5mm，够吸收签名取整误差。
+    BOARD_MATCH_TOLERANCE = 0.5 / 25.4
 
     class << self
       attr_writer :path, :context
@@ -85,17 +87,24 @@ module Sulinecad
         default
       end
 
-      # 应用 set_field 规则：按板名匹配，按规则里的字段表达式改写坐标。
+      # 应用 set_field 规则：按板件选择器匹配，按规则里的字段表达式改写坐标。
       # coords 顺序与 add_box 一致：[x0, x1, y0, y1, z0, z1]。
       # 没有上下文、没有匹配规则时原样返回，保证零影响。
+      #
+      # 选择器（rule['board']）支持三种写法，可组合：
+      #   { "name": "横向板" }                       板名
+      #   { "name": "横向板", "nth": 2 }             同名板里第 2 块（按生成顺序）
+      #   { "name": "横向板", "where": [...] }       按板自身坐标筛，值是锚点表达式
+      # `nth` 依赖生成顺序，优先用 `where`。
       def apply_fields(name, coords, active_context = nil)
         return coords if active_context.nil?
 
         features = fetch(active_context, 'features') || {}
         anchors = fetch(active_context, 'anchors') || {}
+        ordinal = next_ordinal(active_context, name)
         result = coords.dup
         rules.select { |rule| rule['type'].to_s == 'set_field' }
-             .select { |rule| rule.dig('board', 'name').to_s == name.to_s }
+             .select { |rule| board_matches?(rule['board'], name, coords, anchors, ordinal) }
              .select { |rule| match?(rule['when'], features) }
              .each do |rule|
           thickness = thickness_of(anchors)
@@ -197,7 +206,8 @@ module Sulinecad
       private
 
       # 把 L2 的一条学习结果转成停用的 set_field 候选。
-      # 字段值是样本里的实测毫米，转成英寸 fixed(...)；人工审核时应改成锚点表达式。
+      # 字段优先用 L2 归纳出的锚点表达式（candidate['anchored']），
+      # 归纳不出跨尺寸关系时才退回样本实测毫米的 fixed(...)，并标记需人工复核。
       def proposal(candidate, index)
         pattern = candidate['pattern'].to_s
         parts = pattern.split(':', 3)
@@ -205,6 +215,18 @@ module Sulinecad
         name = '' if name == '(空名)'
         fields = fields_from(candidate['field_changes'])
         return nil if fields.empty?
+
+        anchored = fetch(candidate, 'anchored')
+        anchored = {} unless anchored.is_a?(Hash)
+        anchored.each do |field, expression|
+          key = field.to_s
+          next unless fields.key?(key)
+          next if expression.to_s.empty?
+
+          fields[key] = expression.to_s
+        end
+        fixed = fields.keys.reject { |field| anchored.key?(field) }
+        selector = board_selector(candidate, name)
 
         conditions = fetch(candidate, 'conditions')
         tests = conditions.is_a?(Hash) ? conditions.filter_map do |key, value|
@@ -217,13 +239,31 @@ module Sulinecad
           'type' => 'set_field',
           'enabled' => false,
           'when' => tests.empty? ? nil : { 'all' => tests },
-          'board' => { 'name' => name },
+          'board' => selector,
           'fields' => fields,
           'source' => candidate['sources'],
           'confidence' => candidate['confidence'],
           'count' => candidate['count'],
-          'note' => "由 L2 从 #{candidate['count']} 个样本归纳；字段是实测值，需人工改成锚点表达式后再启用。"
+          'note' => proposal_note(candidate['count'], fixed)
         }
+      end
+
+      def proposal_note(count, fixed)
+        base = "由 L2 从 #{count} 个样本归纳。"
+        return base + '字段已归纳成锚点表达式，启用前仍需回归验证。' if fixed.empty?
+
+        base + "其中 #{fixed.join('/')} 没能归纳成锚点，仍是实测固定值，需人工改成表达式后再启用。"
+      end
+
+      # 选择器默认按板名；L2 样本带 board_id / 位置时用 where 精确到单块板，
+      # 避免一个柜里多块同名板被一起改。
+      def board_selector(candidate, name)
+        selector = { 'name' => name }
+        where = Array(fetch(candidate, 'board_where')).select { |item| item.is_a?(Hash) }
+        selector['where'] = where unless where.empty?
+        nth = fetch(candidate, 'board_nth')
+        selector['nth'] = nth.to_i unless nth.nil?
+        selector
       end
 
       def fields_from(changes)
@@ -240,6 +280,54 @@ module Sulinecad
           next if to.nil?
 
           out[field.to_s] = format('fixed(%.4f)', to.to_f / 25.4)
+        end
+      end
+
+      # 同名板按生成顺序编号，从 1 开始。计数存在规则上下文里，
+      # 每次生成由 CabinetBuilder 重建上下文，因此不会跨柜累计。
+      def next_ordinal(context, name)
+        counters = (context['board_counts'] ||= {})
+        key = name.to_s
+        counters[key] = counters[key].to_i + 1
+        counters[key]
+      end
+
+      # 板件选择器匹配。空选择器不匹配任何板，避免规则误伤全柜。
+      def board_matches?(spec, name, coords, anchors, ordinal)
+        return false unless spec.is_a?(Hash)
+
+        wanted = spec['name'].to_s
+        nth = spec['nth']
+        conditions = Array(spec['where'])
+        return false if wanted.empty? && nth.nil? && conditions.empty?
+        return false unless wanted.empty? || wanted == name.to_s
+        return false if !nth.nil? && nth.to_i != ordinal
+
+        conditions.all? { |condition| face_matches?(condition, coords, anchors) }
+      end
+
+      # 用板件自己的坐标比较锚点表达式，实现「只改某一块同名板」。
+      def face_matches?(condition, coords, anchors)
+        return false unless condition.is_a?(Hash)
+
+        index = COORD_FIELDS.index(fetch(condition, 'field').to_s)
+        return false if index.nil?
+
+        expected = Sulinecad::BoardRelations.evaluate(
+          fetch(condition, 'value'), anchors, thickness_of(anchors)
+        )
+        return false if expected.nil?
+
+        actual = coords[index].to_f
+        tolerance = BOARD_MATCH_TOLERANCE
+        case fetch(condition, 'op').to_s
+        when 'eq', '==' then (actual - expected).abs <= tolerance
+        when 'ne', '!=' then (actual - expected).abs > tolerance
+        when 'gt', '>' then actual > expected + tolerance
+        when 'gte', '>=' then actual >= expected - tolerance
+        when 'lt', '<' then actual < expected - tolerance
+        when 'lte', '<=' then actual <= expected + tolerance
+        else false
         end
       end
 

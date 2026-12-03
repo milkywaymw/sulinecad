@@ -148,6 +148,42 @@ module RuleEngineTest
       assert(Sulinecad::RuleEngine.apply_fields('侧板', coords, context) == coords, '板名不符仍改写')
       results << 'PASS set_field'
 
+      # 7b) 板件级选择：一个柜里多块同名板，只改选择器命中的那一块
+      File.write(temp, JSON.pretty_generate({
+        'schema' => 1,
+        'rules' => [
+          {
+            'id' => 'only_top', 'type' => 'set_field', 'enabled' => true, 'when' => nil,
+            'board' => { 'name' => '横向板',
+                         'where' => [{ 'field' => 'z0', 'op' => 'eq', 'value' => 'top' }] },
+            'fields' => { 'z1' => 'top' }
+          },
+          {
+            'id' => 'second_panel', 'type' => 'set_field', 'enabled' => true, 'when' => nil,
+            'board' => { 'name' => '竖向板', 'nth' => 2 },
+            'fields' => { 'x0' => 'fixed(1.0)' }
+          },
+          {
+            'id' => 'no_selector', 'type' => 'set_field', 'enabled' => true, 'when' => nil,
+            'board' => {}, 'fields' => { 'y0' => 'fixed(9.0)' }
+          }
+        ]
+      }), encoding: 'UTF-8')
+      scoped = { 'features' => {}, 'anchors' => { 't' => 0.7, 'top' => 4.0 } }
+      lower = [0.0, 2.0, 0.0, 1.0, 0.0, 1.0]
+      upper = [0.0, 2.0, 0.0, 1.0, 4.0, 4.0]
+      assert(Sulinecad::RuleEngine.apply_fields('横向板', lower, scoped) == lower,
+             'where 不匹配的板不应改写')
+      assert((Sulinecad::RuleEngine.apply_fields('横向板', upper, scoped)[5] - 4.0).abs < 0.001,
+             'where 命中的板未改写')
+      first_panel = Sulinecad::RuleEngine.apply_fields('竖向板', lower, scoped)
+      second_panel = Sulinecad::RuleEngine.apply_fields('竖向板', lower, scoped)
+      assert(first_panel == lower, 'nth=2 不应改第 1 块同名板')
+      assert((second_panel[0] - 1.0).abs < 0.001, 'nth=2 未改第 2 块同名板')
+      assert(Sulinecad::RuleEngine.apply_fields('任意板', lower, scoped) == lower,
+             '空选择器不应匹配任何板')
+      results << 'PASS board-scope'
+
       # 8) L2 学习结果 → 候选行（默认停用）
       learning = { 'rules' => [{
         'pattern' => 'changed:(空名):z0,z1', 'count' => 3, 'confidence' => 'medium',

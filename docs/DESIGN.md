@@ -357,7 +357,7 @@ ruby tools/import_corrections.rb --apply    # 只导入方向可信的报告
 ruby tools/import_corrections.rb --force --apply  # 连老报告也导入（风险自负）
 ```
 
-### 9.8 规则数据表（v1.45.2 – v1.45.5）
+### 9.8 规则数据表（v1.45.2 – v1.46.0）
 
 为了不依赖 AI 改代码，把「条件 → 决策」从 `cabinet_builder.rb` 搬到
 `sulinecad_rules.json`：`CabinetBuilder` 只算特征和锚点数值，`RuleEngine` 读表判断。
@@ -365,7 +365,7 @@ ruby tools/import_corrections.rb --force --apply  # 连老报告也导入（风�
 
 - `set`：条件成立时返回指定锚点值，替代代码里的三元判断；
 - `add_board`：条件成立时追加一块板，几何用已有的锚点表达式描述；
-- `set_field`：按板名改写字段（L2 候选专用，默认停用）。
+- `set_field`：按**板件选择器**改写字段（L2 候选专用，默认停用）。
 
 `choose` 按规则顺序取第一个命中的 `set`，用于顶部横板左右内缩等多级判断；
 顶部前饰条 / 横板的生成也已搬进规则表。
@@ -373,6 +373,24 @@ ruby tools/import_corrections.rb --force --apply  # 连老报告也导入（风�
 规则可单条 `enabled: false` 停用，立即回退原代码路径；L2 学习完成后会自动筛出
 高频候选（≥3 样本、medium 以上）写到待审文件，人工确认后才启用。详见
 [`RULES_AS_DATA.md`](RULES_AS_DATA.md)。
+
+**板件级选择（v1.46.0）**：`set_field` 的 `board` 从「只认板名」升级为选择器，
+支持 `name` / `nth`（同名第几块）/ `where`（按板自身坐标 + 锚点表达式筛，容差 0.5mm）。
+之前一个柜里五块同名「横向板」会被一条规则一起改，现在能精确到单块。空选择器
+不匹配任何板，避免误伤全柜。
+
+**锚点归纳（v1.46.0）**：L2 候选不再一律写死 `fixed(...)`。同一处修正在多个不同
+尺寸的柜体上出现时，程序用样本里的柜体尺寸反推「同一个锚点 + 同一个偏移」，能对上
+就输出表达式（`top`、`floor`、`back`、`t` 等），换尺寸后仍成立；对不上才退回
+`fixed` 并在 `note` 里点名需人工复核的字段。选择器里的 `where` 也用同一套归纳，
+被修改的面不参与定位。
+
+### 9.9 规则回归验证（v1.46.0）
+
+改规则前后各跑一次回归 dump，用 `tools/compare_regression.rb` 逐板对比：
+除 `--allow` 指定的来源外，任何板件的数量、名称、材质或六个面坐标变化都算退化。
+实现是纯数据的 `lib/rule_validator.rb`，不依赖 SketchUp，可放进 CI。
+只比板件数量不够，所以这里逐块比坐标，位置差 0.01mm 也会报出来。
 
 ## 10. 已知限制
 

@@ -76,6 +76,7 @@ module Sulinecad
           'report_version' => report['version'],
           'method' => trace && trace['context'] ? trace['context']['method'] : nil,
           'conditions' => conditions,
+          'metrics' => metrics_from(report),
           'changes' => Array(report['diff']).map { |entry| change_entry(entry, trace) },
           'board_counts' => {
             'generated' => report.dig('cabinets', 'generated', 'boards')&.length,
@@ -105,6 +106,24 @@ module Sulinecad
         }.reject { |_key, value| value.nil? }
       end
 
+      # 报告里的柜体尺寸快照。归纳锚点表达式时用它换算 width/depth/height，
+      # 所以样本必须留下这几个数，否则只能退回固定值。
+      def metrics_from(report)
+        boards = Array(report.dig('cabinets', 'generated', 'boards'))
+        return nil if boards.empty?
+
+        xs = boards.flat_map { |b| [b['x0'].to_f, b['x1'].to_f] }
+        ys = boards.flat_map { |b| [b['y0'].to_f, b['y1'].to_f] }
+        zs = boards.flat_map { |b| [b['z0'].to_f, b['z1'].to_f] }
+        settings = report['settings'] || {}
+        {
+          'width_mm' => (xs.max - xs.min).round(2),
+          'depth_mm' => (ys.max - ys.min).round(2),
+          'height_mm' => (zs.max - zs.min).round(2),
+          'thickness_mm' => (settings['board_thickness_mm'] || 18.0).to_f
+        }
+      end
+
       def change_entry(entry, trace)
         fields = Array(entry['changes']).each_with_object({}) do |item, hash|
           hash[item['field']] = [item['from'], item['to']]
@@ -113,8 +132,22 @@ module Sulinecad
           'action' => entry['type'],
           'name' => entry['name'].to_s,
           'fields' => fields,
+          'geometry' => geometry_of(entry['generated']),
           'source' => source_for(entry, trace)
         }
+      end
+
+      # 生成时这块板的坐标（毫米）。归纳选择器 / 锚点时用来定位是哪一块板，
+      # 没有它就只能按板名匹配，一个柜里多块同名板会被一起改。
+      def geometry_of(board)
+        return nil unless board.is_a?(Hash)
+
+        %w[x0 x1 y0 y1 z0 z1].each_with_object({}) do |face, out|
+          value = board[face]
+          return nil if value.nil?
+
+          out[face] = value.to_f.round(2)
+        end
       end
 
       # 先用改动前的 bounds 字段匹配（空名板也能定位），再回退到板件名。
@@ -336,6 +369,8 @@ module Sulinecad
             'confidence' => confidence_for(items.length, sources),
             'conditions' => common_values(values),
             'field_changes' => items.first[:change]['fields'],
+            'anchored' => anchored_fields(items),
+            'board_where' => board_where(items),
             'sources' => sources
           }
         end.sort_by { |rule| -rule['count'] }
@@ -366,6 +401,104 @@ module Sulinecad
           values = condition_list.map { |hash| hash[key] }.compact
           next if values.empty?
           out[key] = values.uniq.length == 1 ? values.first : values.uniq
+        end
+      end
+
+      # 每个面可以吸附的锚点。只放生成端确实提供、且能由柜体尺寸算出来的锚点；
+      # 归纳不出就留空，由 RuleEngine 退回 fixed(...) 并标记需人工复核。
+      ANCHOR_BASES = {
+        'x0' => %w[outer_x0 outer_x1 t],
+        'x1' => %w[outer_x0 outer_x1 t],
+        'y0' => %w[front back],
+        'y1' => %w[front back],
+        'z0' => %w[floor top t],
+        'z1' => %w[floor top t]
+      }.freeze
+      # 锚点偏移超过这个值就认为不是同一个构造关系，宁可不归纳。
+      ANCHOR_OFFSET_LIMIT_MM = 200.0
+
+      # 把同一组样本里被修改的字段归纳成锚点表达式。
+      # 只有所有样本都能用「同一个锚点 + 同一个偏移」表示时才输出，
+      # 这样规则换柜体尺寸后仍然成立。
+      def anchored_fields(items)
+        changed = items.first[:change]['fields']
+        return {} unless changed.is_a?(Hash)
+
+        changed.each_key.each_with_object({}) do |field, out|
+          pairs = items.filter_map do |item|
+            value = to_mm(item[:change]['fields'][field])
+            metrics = item[:sample]['metrics']
+            next if value.nil? || metrics.nil?
+
+            [value, metrics]
+          end
+          next unless pairs.length == items.length
+
+          expression = common_anchor(pairs, field)
+          out[field.to_s] = expression if expression
+        end
+      end
+
+      # 用生成时的板件坐标定位「是哪一块板」，写成锚点表达式。
+      # 被修改的面不参与定位，否则条件会把要改的值锁死。
+      def board_where(items)
+        changed = items.first[:change]['fields'].keys.map(&:to_s)
+        %w[x0 x1 y0 y1 z0 z1].each_with_object([]) do |face, out|
+          next if changed.include?(face)
+
+          pairs = items.filter_map do |item|
+            geometry = item[:change]['geometry']
+            metrics = item[:sample]['metrics']
+            next if geometry.nil? || metrics.nil? || geometry[face].nil?
+
+            [geometry[face].to_f, metrics]
+          end
+          next unless pairs.length == items.length && pairs.length.positive?
+
+          expression = common_anchor(pairs, face)
+          out << { 'field' => face, 'op' => 'eq', 'value' => expression } if expression
+        end
+      end
+
+      def to_mm(pair)
+        case pair
+        when Array then pair[1]
+        when Hash then pair['to']
+        else pair
+        end&.to_f
+      end
+
+      def common_anchor(pairs, face)
+        bases = ANCHOR_BASES[face.to_s]
+        return nil if bases.nil? || pairs.empty?
+
+        best = nil
+        bases.each do |base|
+          next if anchor_value(base, pairs.first[1]).nil?
+
+          deltas = pairs.map { |value, metrics| value.to_f - anchor_value(base, metrics) }
+          next unless deltas.all? { |delta| (delta - deltas.first).abs <= 0.05 }
+
+          delta = deltas.first.round(2)
+          next if delta.abs > ANCHOR_OFFSET_LIMIT_MM
+
+          score = [delta.abs, base]
+          best = [score, base, delta] if best.nil? || (score <=> best[0]).negative?
+        end
+        return nil if best.nil?
+
+        _, base, delta = best
+        thickness = pairs.first[1]['thickness_mm'].to_f
+        "#{base}#{Sulinecad::BoardRelations.offset_expression(delta, thickness)}"
+      end
+
+      def anchor_value(base, metrics)
+        case base
+        when 'outer_x0', 'front', 'floor' then 0.0
+        when 'outer_x1' then metrics['width_mm'].to_f
+        when 'back' then metrics['depth_mm'].to_f
+        when 'top' then metrics['height_mm'].to_f
+        when 't' then metrics['thickness_mm'].to_f
         end
       end
 

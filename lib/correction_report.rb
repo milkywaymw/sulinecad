@@ -174,7 +174,7 @@ module Sulinecad
           next if changes.empty?
 
           entries << { type: 'changed', name: cb['name'], board_id: cb['board_id'],
-                       changes: changes }
+                       changes: changes, generated: gb }
         end
 
         generated.each do |gb|

@@ -19,6 +19,7 @@ require_relative 'lib/l2_trainer'
 require_relative 'lib/case_library'
 require_relative 'lib/correction_analyzer'
 require_relative 'lib/correction_report'
+require_relative 'lib/rule_validator'
 require_relative 'lib/auto_reload'
 require_relative 'lib/pick_face_tool'
 require_relative 'lib/clipboard_reader'
@@ -29,7 +30,7 @@ require_relative 'ui/settings_dialog'
 require_relative 'ui/board_relations_dialog'
 
 module Sulinecad
-  VERSION = '1.45.9'
+  VERSION = '1.46.0'
   MM_PER_INCH = 25.4
 
   def self.activate
@@ -291,7 +292,7 @@ module Sulinecad
       lib/feature_extractor.rb lib/threshold_learner.rb lib/generation_trace.rb
       lib/trace_inspector_tool.rb lib/trial_compare.rb lib/trial_compare_tool.rb
       lib/l2_trainer.rb
-      lib/correction_report.rb lib/auto_reload.rb
+      lib/correction_report.rb lib/rule_validator.rb lib/auto_reload.rb
       ui/settings_dialog.rb ui/board_relations_dialog.rb ui/correction_report_dialog.rb
     ]
     files.each { |file| load File.join(__dir__, file) }

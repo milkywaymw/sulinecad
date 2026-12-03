@@ -336,7 +336,7 @@ Geom::Vector3d.new(origin_x + shift_x, origin_y + shift_y,
 - 现状：19 份历史报告都能读出模板的均回放一致；复杂柜型（16-49-25、酒柜
   16-35-14 等）模板为空，仍靠精确签名 + 参数关系回放，不做跨尺寸复用。
 
-## 21. 规则数据表 + L2 自动待审（v1.45.2 – v1.45.5）
+## 21. 规则数据表 + L2 自动待审（v1.45.2 – v1.46.0）
 
 - 目标：让规则可以自动修改/审核/回滚，不依赖 AI 改 Ruby 代码。
 - 实现：
@@ -388,6 +388,20 @@ Geom::Vector3d.new(origin_x + shift_x, origin_y + shift_y,
   A/B 回归：同一模型 41 个来源、`use_cases=true`，`A$C2133d0ff.DWG` 20→21、
   `A_Cd98e93e3.dwg` 22→23（同一模式：开放格挨着通高门），其余 38 个零差异。
   `test/test_upper_split.rb` 增加开放格侧板断言。
+- v1.46.0：规则引擎补齐「自动学习」的三块地基（不依赖大模型）：
+  1. `set_field` 板件选择器支持 `name` / `nth` / `where`，可精确到单块板；
+     之前只认板名，一个柜里五块同名「横向板」会被一起改。空选择器不匹配任何板。
+  2. L2 候选字段改为优先归纳锚点表达式：用样本里的柜体尺寸反推「同一锚点 +
+     同一偏移」，跨尺寸成立才输出（`top` / `floor` / `back` / `t` 等），否则退回
+     `fixed(...)` 并在 `note` 里点名需人工复核的字段。选择器 `where` 用同一套归纳。
+  3. 新增 `lib/rule_validator.rb` + `tools/compare_regression.rb`：逐板对比改规则
+     前后的回归快照，除 `--allow` 来源外任何坐标 / 名称 / 材质变化都算退化。
+  `RuleEngine` 的锚点表补充 `outer_width` / `outer_height` / `floor` / `top` /
+  `left_inner` / `right_inner`；纠正报告 `changed` 条目带上生成时板件坐标，
+  L2 样本保存柜体尺寸快照 `metrics`。
+  回归：同一模型 42 个来源、`use_cases=true`，与 v1.45.9 基线逐块零差异。
+  新增 `test/test_l2_anchors.rb`、`test/test_rule_validator.rb`，`test_rule_engine`
+  增加板件选择器用例。
 
 ## 22. 已确认不做的方向
 
