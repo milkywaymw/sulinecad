@@ -382,6 +382,12 @@ Geom::Vector3d.new(origin_x + shift_x, origin_y + shift_y,
   1766..1784 的承托板仍是一整块。
   A/B 回归：同一模型 41 个来源、`use_cases=true`，只有该来源变化，其余 40 个零差异。
   新增 `test/test_upper_split.rb` 全绿。
+- v1.45.9：开放格可见侧壁改用「局部横板压掉薄板之前」的开间列表（`original_bays`）。
+  之前用 `bays`，被局部横板覆盖的开放格已经从 `bays` 移除，导致开放格侧板整块丢失。
+  实测：`A_C4b97ded1.dwg` 从 20 块变 21 块，补上 x 1512.5..1530.5 的 18mm 见光板。
+  A/B 回归：同一模型 41 个来源、`use_cases=true`，`A$C2133d0ff.DWG` 20→21、
+  `A_Cd98e93e3.dwg` 22→23（同一模式：开放格挨着通高门），其余 38 个零差异。
+  `test/test_upper_split.rb` 增加开放格侧板断言。
 
 ## 22. 已确认不做的方向
 

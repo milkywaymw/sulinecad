@@ -675,7 +675,9 @@ module Sulinecad
         # 让开放格有可见侧壁（酒柜中部开放格 / 短门上方开放格 2026-12-02 纠正）。
         # 立板高度取相邻门板行的门板高度：从该行底板上沿到门板顶，
         # 这样短门上方的高开放格也能补到全高（16-49-25 纠正）。
-        open_bays = bays.reject { |face| door_bays.any? { |door_face| door_face.equal?(face) } }
+        # 用 original_bays：被局部横板压掉薄板的开放格已从 bays 里移除，
+        # 但它们仍需可见侧壁（A_C4b97ded1：开放格侧板缺失）。
+        open_bays = original_bays.reject { |face| door_bays.any? { |door_face| door_face.equal?(face) } }
         open_bays.each do |open_face|
           [[min_x(open_face), :left], [max_x(open_face), :right]].each do |x, side|
             # 柜体侧板已经占住外框，不需要再补。

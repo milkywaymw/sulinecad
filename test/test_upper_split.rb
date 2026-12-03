@@ -32,7 +32,17 @@ module SulinecadUpperSplitTest
           (y0_mm(b) - 18.0).abs < 0.5
       end
       raise '上部底沿承托板缺失' unless shelf
-      'PASS upper-split-by-columns'
+      # 开放格与右侧通高门共用竖线时，开放格一侧要有可见侧板。
+      side = boards.find do |b|
+        b.name == '见光板' &&
+          (b.bounds.min.x * MM - 1512.5).abs < 0.5 &&
+          (b.bounds.max.x * MM - 1530.5).abs < 0.5
+      end
+      raise '开放格侧板缺失' unless side
+      unless (z0_mm(side) - 18.0).abs < 0.5 && (z1_mm(side) - 2680.0).abs < 0.5
+        raise "开放格侧板高度错误：#{z0_mm(side)}..#{z1_mm(side)}"
+      end
+      'PASS upper-split-by-columns + open-bay-side'
     ensure
       cleanup(instance)
     end
