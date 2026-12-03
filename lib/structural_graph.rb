@@ -31,9 +31,11 @@ module Sulinecad
         nodes = []
         board_nodes = build_board_nodes(boards)
         region_nodes = build_region_nodes(facades, openings)
+        container_nodes = build_container_nodes(Array(report['containers']))
         assembly_nodes = build_assembly_nodes(assemblies)
         nodes.concat(board_nodes)
         nodes.concat(region_nodes)
+        nodes.concat(container_nodes)
         nodes.concat(assembly_nodes)
 
         edges = []
@@ -41,6 +43,7 @@ module Sulinecad
         edges.concat(joint_edges(assemblies))
         edges.concat(member_edges(assemblies))
         edges.concat(inside_edges(region_nodes, board_nodes))
+        edges.concat(container_inside_edges(container_nodes, region_nodes))
         line_index = build_line_index(segments)
         bounds, enclosures = enclosure_edges(region_nodes, board_nodes, line_index)
         edges.concat(bounds)
@@ -89,9 +92,10 @@ module Sulinecad
         counts = graph['counts'] || {}
         nodes = counts['nodes'] || 0
         edges = counts['edges'] || 0
-        format('结构图：节点 %d（板 %d / 正面 %d / 开放 %d / 组件 %d）  关系 %d（接触 %d / 拼接 %d / 围合 %d）  连通块 %d（孤立 %d）  空间 %d（板件全包围 %d）',
+        format('结构图：节点 %d（板 %d / 正面 %d / 开放 %d / 容器 %d / 组件 %d）  关系 %d（接触 %d / 拼接 %d / 围合 %d）  连通块 %d（孤立 %d）  空间 %d（板件全包围 %d）',
                nodes, counts['boards'].to_i, counts['facades'].to_i,
-               counts['openings'].to_i, counts['assemblies'].to_i, edges,
+               counts['openings'].to_i, counts['containers'].to_i,
+               counts['assemblies'].to_i, edges,
                counts['contacts'].to_i, counts['joints'].to_i, counts['bounds'].to_i,
                counts['components'].to_i, counts['isolated_components'].to_i,
                counts['enclosures'].to_i, counts['board_complete_enclosures'].to_i)
@@ -139,6 +143,18 @@ module Sulinecad
           }
         end
         nodes
+      end
+
+      def build_container_nodes(containers)
+        containers.map do |container|
+          {
+            'id' => "k#{container['face']}",
+            'type' => 'container',
+            'subtype' => 'frame',
+            'bbox' => bbox_of(container),
+            'evidence' => evidence(container)
+          }
+        end
       end
 
       def build_assembly_nodes(assemblies)
@@ -265,6 +281,20 @@ module Sulinecad
             next unless contains?(region['bbox'], board['bbox'])
 
             edges << { 'type' => 'inside', 'from' => region['id'], 'to' => board['id'], 'kind' => 'board' }
+          end
+        end
+        edges
+      end
+
+      # 容器面（外框环面）包含的正面 / 开放区域：保留「谁套在谁里面」，
+      # 但不把容器本身当成空间，也不重复算边界。
+      def container_inside_edges(container_nodes, region_nodes)
+        edges = []
+        container_nodes.each do |container|
+          region_nodes.each do |region|
+            next unless contains?(container['bbox'], region['bbox'])
+
+            edges << { 'type' => 'inside', 'from' => container['id'], 'to' => region['id'], 'kind' => 'container' }
           end
         end
         edges
@@ -463,6 +493,7 @@ module Sulinecad
           'boards' => Array(graph['nodes']).count { |node| node['type'] == 'board' },
           'facades' => Array(graph['nodes']).count { |node| node['type'] == 'facade' },
           'openings' => Array(graph['nodes']).count { |node| node['type'] == 'opening' },
+          'containers' => Array(graph['nodes']).count { |node| node['type'] == 'container' },
           'assemblies' => Array(graph['nodes']).count { |node| node['type'] == 'assembly' },
           'edges' => edges.length,
           'contacts' => edges.count { |edge| edge['type'] == 'contact' },

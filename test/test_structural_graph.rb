@@ -103,7 +103,8 @@ module StructuralGraphTest
     'PASS joint'
   end
 
-  # 内嵌独立矩形：用 inside 表达包含，不重复算成空间边界。
+  # 内嵌独立矩形：外层是容器面（不算正面区域），内层才是区域；
+  # 用 inside 表达包含，不重复计面积、也不重复算成空间边界。
   def check_containment
     segments = [
       { handle: '1', x1: 0.0, y1: 0.0, x2: 1000.0, y2: 0.0 },
@@ -116,16 +117,28 @@ module StructuralGraphTest
       { handle: '8', x1: 200.0, y1: 1500.0, x2: 200.0, y2: 500.0 }
     ]
     report = Sulinecad::StructuralAnalyzer.analyze(segments)
+    assert(report['counts']['facades'] == 1, "容器面不应计入正面区域：#{report['counts'].inspect}")
+    assert(report['counts']['containers'] == 1, "应识别 1 个容器面：#{report['counts'].inspect}")
+    facade_area = report['facades'].sum { |facade| facade['width'] * facade['height'] }
+    assert(facade_area <= 1000.0 * 2000.0, "区域面积超过外框：#{facade_area}")
+    assert(report['containers'].first['area'].to_f > facade_area, '容器面应比内部区域大')
+
     graph = report['graph']
     inside = graph['edges'].select { |edge| edge['type'] == 'inside' }
     assert(inside.length == 1, "嵌套矩形应产生 1 条 inside 边：#{inside.inspect}")
-    assert(inside.first['kind'] == 'region', '嵌套矩形的 inside 类型应为 region')
+    assert(inside.first['kind'] == 'container', '嵌套矩形的 inside 类型应为 container')
     outer = graph['nodes'].find { |node| node['id'] == inside.first['from'] }
     inner = graph['nodes'].find { |node| node['id'] == inside.first['to'] }
     assert(outer && inner, 'inside 边端点不存在')
+    assert(outer['type'] == 'container' && inner['type'] == 'facade', "inside 端点类型错误：#{outer['type']} → #{inner['type']}")
     assert(outer['bbox']['x0'] == 0.0 && inner['bbox']['x0'] == 200.0, 'inside 方向错误')
     assert(graph['edges'].none? { |edge| edge['type'] == 'bounds' && edge['from'] == outer['id'] && edge['to'] == inner['id'] },
            '包含关系不应算成空间边界')
+
+    # 关闭容器识别时回到旧行为：外层也当正面区域。
+    legacy = Sulinecad::StructuralAnalyzer.analyze(segments, detect_containers: false)
+    assert(legacy['counts']['facades'] == 2, "detect_containers:false 应回退到 2 个正面区域：#{legacy['counts'].inspect}")
+    assert(legacy['counts']['containers'].zero?, '关闭后不应有容器面')
     'PASS containment'
   end
 

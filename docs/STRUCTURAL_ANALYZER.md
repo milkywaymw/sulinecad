@@ -95,8 +95,10 @@ Sulinecad::StructurePreview.run                # 分析并进入预览
   ],
   "facades":  [ { "type": "facade", "x0": 0, "x1": 500, "y0": 2127, "y1": 2770, "width": 500, "height": 643, "handles": ["..."] } ],
   "openings": [ { "type": "open",   "x0": 1500, "x1": 2000, "y0": 780, "y1": 1230, "width": 500, "height": 450, "handles": ["..."] } ],
+  "containers": [],
   "counts":   { "segments": 19, "faces": 17, "boards": 6, "shelves": 3, "tops": 1,
-                "side_parts": 2, "facades": 8, "openings": 3, "assemblies": 1, "joints": 1 },
+                "side_parts": 2, "facades": 8, "openings": 3, "containers": 0,
+                "assemblies": 1, "joints": 1 },
   "uncertainties": [ { "kind": "facade", "face": 3, "reason": "正面区域：是门扇还是封板，需要门板材质/规则确认" } ],
   "graph":    { "schema": 1, "nodes": ["..."], "edges": ["..."], "components": ["..."],
                 "enclosures": ["..."], "warnings": ["..."], "counts": { "boards": 6, "joints": 1 } }
@@ -114,6 +116,7 @@ Sulinecad::StructurePreview.run                # 分析并进入预览
 | 连续板合并 | 同层横板被竖隔板切段 → 合并为一块连续板（v1.52.0） | `merge_continuous_panels` |
 | OpeningAnalyzer | 大面与层板共享水平边、且不在最低层板之下 → 开放空间 | `open_space?` |
 | FacadeAnalyzer | 图层标明门板 → 门扇；否则其余大面 → 正面区域候选（封板待定） | `classify_large` |
+| ContainerSplitter | 严格包含另一个大面的外框环面 → 容器面，不计入正面 / 开放空间（v1.56.1） | `split_container_faces` |
 | 图层语义 | 门板 / 背板 / 板件 / 见光板 / 开门线 / 五金 / 范围框 | `layer_role` |
 | JointDetector | 同 x 范围相邻的竖板 / 同 y 范围相邻的横板 → 拼接组件；左右侧板按左右分组，不要求两段 x 范围相同（v1.54.0） | `detect_joints` |
 | ParameterResolver | 补 `depth`（来自 `depth_mm`），缺失项进 `uncertainties` | `depth_option` |
@@ -180,6 +183,21 @@ CAD 图层能直接说明构件语义时，按「块名 → 图层 → 几何」
 拼接分组也改了：左右侧板按 `left_side` / `right_side` 分组，而不是按精确
 `x0..x1`。这样 50mm + 150mm 两段仍归到同一侧，缝位置照常输出。
 
+### 容器面（v1.56.1）
+
+外框线如果围出一个比内部更大的闭合环面（典型是「外框套内框」、内框没有和
+外框连线），这个环面既不是板件，也不该和内部区域重复计面积。旧版会把它当成
+正面区域，区域总面积可以超过柜体本身。
+
+现在按面积从大到小检查：**严格包含另一个大面**的面标成 `containers`，
+不再进 `facades` / `openings`：
+
+- 只包含一块浮板（如悬空层板）、不包含其它大面的外框仍按正面区域处理；
+- 嵌套多层时，每一层包含者都会标成容器，最内层才是区域；
+- `detect_containers: false` 可回退旧行为；
+- 结构图里容器是 `container` 节点，用 `inside(kind: container)` 指向被包含区域，
+  但不参与空间边界计算。
+
 ## 结构图（v1.56.0）
 
 分析结果里的 `graph` 把这些列表连成可查询的关系图（`lib/structural_graph.rb`，
@@ -192,6 +210,7 @@ CAD 图层能直接说明构件语义时，按「块名 → 图层 → 几何」
 | `board` | 板件 | 板件 `id`（如 `b1`） |
 | `facade` | 正面区域 | `f<face>` |
 | `opening` | 开放空间 | `o<face>` |
+| `container` | 外框容器面（v1.56.1） | `k<face>` |
 | `assembly` | 拼接组件 | `a<n>` |
 
 节点带 `bbox`、`subtype`（板件类型 / 门扇 / 开放）、`evidence`（`handles` +
@@ -205,7 +224,7 @@ CAD 图层能直接说明构件语义时，按「块名 → 图层 → 几何」
 | `joint` | 拼接 | 复用 `assemblies.joints`，带 `axis` / `position` / `assembly` |
 | `bounds` | 空间边界 | 某空间的左 / 右 / 底 / 顶由哪块板围成，带 `side` |
 | `member` | 拼接成员 | 拼接组件 → 成员板件 |
-| `inside` | 包含 | 嵌套区域 / 区域内的浮板；**不算边界** |
+| `inside` | 包含 | 嵌套区域 / 区域内浮板 / 容器面包含区域；**不算边界** |
 
 `enclosures` 逐个空间记录四边：
 
@@ -268,6 +287,7 @@ Sulinecad::StructuralGraph.summary(graph)
 | 不合并上下侧板 | 是 | ✅ 是 |
 | 正面区域 | 8 | ✅ 8 |
 | 开放空间 | 3 | ✅ 3（净高 427.79 / 433.21 / 450） |
+| 容器面 | 0 | ✅ 0（外框被内部线打断） |
 | 保留 LINE Handle | 是 | ✅ 板件、区域、拼接缝都带 Handle |
 
 ```bash
@@ -277,7 +297,7 @@ ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_t
 # PASS dxf | PASS normalize-origin | PASS split-top | PASS split-side |
 # PASS door-layer | PASS facade-uncertain | PASS board-layer | PASS swing-annotation |
 # PASS continuous-shelf | PASS continuous-zero-split | PASS merge-toggle | PASS wide-side |
-# PASS entity-evidence | PASS structural-graph
+# PASS entity-evidence | PASS structural-graph | PASS container-face
 ```
 
 反例也覆盖了：没有拼接缝的侧板仍是 **1 块**，不会凭空拆成两块（`PASS no-false-joint`）。
@@ -296,6 +316,8 @@ ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_t
 - **结构图**（`PASS structural-graph`）：板件 / 拼接 / 区域 / 开放空间的节点与关系
   计数和金标准一致，加 `entity_id` 不改变图结构；独立测试 `test/test_structural_graph.rb`
   覆盖接触 / 拼接 / 嵌套 / 门扇 / 连续板 / 查询辅助 / 空输入（8 项）。
+- **容器面**（`PASS container-face`）：外框套内框时只保留内层正面区域，
+  面积不超过外框；`detect_containers: false` 回退为 2 个正面区域。
 
 ## 与现有生成端的关系
 

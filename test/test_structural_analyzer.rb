@@ -374,6 +374,27 @@ module StructuralAnalyzerTest
     assert(Sulinecad::StructuralGraph.summary(graph).include?('结构图'), '结构图摘要缺失')
     results << 'PASS structural-graph'
 
+    # 26) 容器面：外框套内框时，外层环面不计入正面区域，面积不重复累计
+    nested = [
+      { handle: 'n1', x1: 0.0, y1: 0.0, x2: 1000.0, y2: 0.0 },
+      { handle: 'n2', x1: 1000.0, y1: 0.0, x2: 1000.0, y2: 2000.0 },
+      { handle: 'n3', x1: 1000.0, y1: 2000.0, x2: 0.0, y2: 2000.0 },
+      { handle: 'n4', x1: 0.0, y1: 2000.0, x2: 0.0, y2: 0.0 },
+      { handle: 'n5', x1: 300.0, y1: 700.0, x2: 700.0, y2: 700.0 },
+      { handle: 'n6', x1: 700.0, y1: 700.0, x2: 700.0, y2: 1300.0 },
+      { handle: 'n7', x1: 700.0, y1: 1300.0, x2: 300.0, y2: 1300.0 },
+      { handle: 'n8', x1: 300.0, y1: 1300.0, x2: 300.0, y2: 700.0 }
+    ]
+    nested_report = Sulinecad::StructuralAnalyzer.analyze(nested)
+    assert(nested_report['counts']['containers'] == 1, "外框套内框应有 1 个容器面：#{nested_report['counts'].inspect}")
+    assert(nested_report['counts']['facades'] == 1, "容器面不应计入正面区域：#{nested_report['counts'].inspect}")
+    assert(nested_report['containers'].first['face'] == 0, '容器面应是最外层闭合面')
+    assert(Sulinecad::StructuralAnalyzer.summary(nested_report).include?('容器面'), '摘要应显示容器面')
+    legacy = Sulinecad::StructuralAnalyzer.analyze(nested, detect_containers: false)
+    assert(legacy['counts']['facades'] == 2, "detect_containers:false 应回到 2 个正面区域：#{legacy['counts'].inspect}")
+    assert(legacy['counts']['containers'].zero?, 'detect_containers:false 不应有容器面')
+    results << 'PASS container-face'
+
     results.join(' | ')
   end
 

@@ -71,6 +71,10 @@ module Sulinecad
         bounds = bounds_of(faces)
 
         boards, large = extract_boards(faces, bounds, options)
+        containers = []
+        if detect_containers?(options)
+          large, containers = split_container_faces(large)
+        end
         facades, openings = classify_large(large, boards)
         assemblies = detect_joints(boards, segs)
 
@@ -86,7 +90,8 @@ module Sulinecad
           'assemblies' => assemblies,
           'facades' => facades,
           'openings' => openings,
-          'counts' => counts(segs, faces, boards, assemblies, facades, openings),
+          'containers' => containers,
+          'counts' => counts(segs, faces, boards, assemblies, facades, openings, containers),
           'uncertainties' => uncertainties(boards, facades, options)
         }.tap do |report|
           report['graph'] = StructuralGraph.build(report, segments: segs)
@@ -141,7 +146,8 @@ module Sulinecad
         lines << "板件 #{counts['boards']}（层板 #{counts['shelves']} / 顶板 #{counts['tops']} / " \
                  "侧板分段 #{counts['side_parts']} / 连续板 #{counts['continuous_panels'].to_i}）"
         lines << "拼接组件 #{counts['assemblies']}  拼接缝 #{counts['joints']}"
-        lines << "正面区域 #{counts['facades']}（门扇 #{counts['doors'].to_i}）  开放空间 #{counts['openings']}"
+        lines << "正面区域 #{counts['facades']}（门扇 #{counts['doors'].to_i}）  开放空间 #{counts['openings']}" \
+                 "#{counts['containers'].to_i.positive? ? "  容器面 #{counts['containers']}" : ''}"
         Array(report['boards']).each do |board|
           suffix = board['continuous'] ? "（连续板 #{Array(board['pieces']).length} 段）" : ''
           lines << format('  %-4s %-10s %8.1f × %-8.1f 厚 %-5.1f %s%s',
@@ -171,10 +177,11 @@ module Sulinecad
           'assemblies' => [],
           'facades' => [],
           'openings' => [],
+          'containers' => [],
           'counts' => {
             'segments' => 0, 'faces' => 0, 'boards' => 0, 'shelves' => 0,
             'tops' => 0, 'side_parts' => 0, 'continuous_panels' => 0,
-            'facades' => 0, 'doors' => 0, 'openings' => 0,
+            'facades' => 0, 'doors' => 0, 'openings' => 0, 'containers' => 0,
             'assemblies' => 0, 'joints' => 0
           },
           'uncertainties' => [{ 'kind' => 'input', 'reason' => '没有可用线段' }],
@@ -598,6 +605,51 @@ module Sulinecad
 
       # ---- FacadeAnalyzer / OpeningAnalyzer ----------------------------
 
+      # 容器面：没有被内部分割线打断的「外框套内框」环面。
+      # 它包含另一个正面 / 开放区域，本身既不是板件，也不该和内部区域重复计面积。
+      # 只把包含另一个**大面**的外框标成容器；只包含一块浮板的大面仍按正面区域处理
+      # （可能是一块背后板 / 门扇，浮板是前面的层板）。
+      def split_container_faces(large)
+        # 按面积从大到小：容器一定比它包含的面大，所以只需向更小的面查找，
+        # 遇到面积相等即可停止。普通网格 / 并排区域因此接近 O(n)。
+        sorted = large.sort_by { |face| -face['area'].to_f }
+        container_ids = {}
+        sorted.each_with_index do |face, index|
+          (index + 1).upto(sorted.length - 1) do |j|
+            other = sorted[j]
+            break if other['area'].to_f >= face['area'].to_f
+
+            if strictly_contains?(face['bbox'], other['bbox'])
+              container_ids[face.object_id] = true
+              break
+            end
+          end
+        end
+        containers = []
+        rest = []
+        large.each do |face|
+          if container_ids[face.object_id]
+            containers << region_entry(face, 'container').merge('role' => 'container')
+          else
+            rest << face
+          end
+        end
+        [rest, containers]
+      end
+
+      def strictly_contains?(outer, inner)
+        outer['x0'] < inner['x0'] - TOLERANCE_MM &&
+          outer['x1'] > inner['x1'] + TOLERANCE_MM &&
+          outer['y0'] < inner['y0'] - TOLERANCE_MM &&
+          outer['y1'] > inner['y1'] + TOLERANCE_MM
+      end
+
+      def detect_containers?(options)
+        value = options[:detect_containers]
+        value = options['detect_containers'] if value.nil?
+        value.nil? ? true : value
+      end
+
       # 大面分三类：图层直接标明门板的是门扇；位于层板堆叠范围内的是开放空间；
       # 其余是正面区域。没有图层时，正面区域到底是门扇还是封板仍需门板规则确认。
       def classify_large(large, boards)
@@ -766,7 +818,7 @@ module Sulinecad
 
       # ---- StructuralInference / ParameterResolver ---------------------
 
-      def counts(segments, faces, boards, assemblies, facades, openings)
+      def counts(segments, faces, boards, assemblies, facades, openings, containers = [])
         {
           'segments' => segments.length,
           'faces' => faces.length,
@@ -778,6 +830,7 @@ module Sulinecad
           'facades' => facades.length,
           'doors' => facades.count { |facade| facade['role'] == 'door' },
           'openings' => openings.length,
+          'containers' => containers.length,
           'assemblies' => assemblies.length,
           'joints' => assemblies.sum { |assembly| Array(assembly['joints']).length }
         }

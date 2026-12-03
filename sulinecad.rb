@@ -35,7 +35,7 @@ require_relative 'ui/settings_dialog'
 require_relative 'ui/board_relations_dialog'
 
 module Sulinecad
-  VERSION = '1.56.0'
+  VERSION = '1.56.1'
   MM_PER_INCH = 25.4
 
   def self.activate

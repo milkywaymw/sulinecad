@@ -546,6 +546,17 @@ Geom::Vector3d.new(origin_x + shift_x, origin_y + shift_y,
   平面图（2919 / 4055 边）分别 21s / 42s，只影响整图预览，不影响柜体。
   **生成端零改动**。同时新增 `docs/ROADMAP.md`（M0–M6 里程碑与 Definition of Done），
   `docs/WORKFLOW.md` 补充完成标准与任务看板分工。
+- v1.56.1：**容器面去重（M2 收尾）**。外框线如果围出比内部更大的闭合环面
+  （「外框套内框」），之前会同时计入正面区域，区域总面积能超过柜体本身。
+  现在 `split_container_faces` 把「严格包含另一个大面、自身不是板件」的面标成
+  `containers`，不再计入 `facades` / `openings`；结构图新增 `container` 节点，
+  用 `inside(kind: container)` 保留「谁套在谁里面」的关系，但不重复算空间边界。
+  只包含浮板、不包含其它大面的外框仍按正面区域处理。识别按面积降序、向更小面
+  查找，普通网格接近 O(n)：60×60 合成网格 1.6s，与改前持平。
+  可用 `detect_containers: false` 回退旧行为。105 个真实来源 A/B（排除 2 张整图）
+  **0 个来源触发容器面**，说明现有图纸的外框都被内部分割线打断；Golden 001 仍
+  8 正面 / 3 开放 / 0 容器。Golden 扩到 26 项（`container-face`），
+  `test_structural_graph.rb` 的 `containment` 改为验证容器节点与回退开关。
 
 ## 22. 已确认不做的方向
 
