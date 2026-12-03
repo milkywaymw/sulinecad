@@ -143,6 +143,11 @@
 - 新增 `test/test_graph_generation.rb`（5 项）与 `test/test_graph_split.rb`（3 项）。
 - 105 个真实来源逐板 A/B（排除 2 张整图）：**0 变化 / 0 异常**；
   开关打开对普通柜体只增加约 20ms（结构分析）。
+- 顺手修正 `test/test_side_top.rb`（v1.40.2 改宽边框行为后一直是红的）与
+  `test/test_settings_dialog.rb`（补新开关渲染 / 提交 / 默认关闭断言）；
+  SketchUp 生成端回归（mid_strip / niche / side_top / asymmetric_side /
+  end_bands / row_doors / upper_split / continuous_shelves / bedside /
+  type_rows / case_template / cross_check / settings）全绿。
 
 **硬性要求**：任何接管都必须能逐板对比、能单独关闭、能定位到规则或图节点；
 不允许「整体换引擎、结果全变」的一次性替换。

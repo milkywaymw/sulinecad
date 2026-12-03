@@ -573,6 +573,13 @@ Geom::Vector3d.new(origin_x + shift_x, origin_y + shift_y,
   （SketchUp：顶板拼接 / 侧板拼接 / 金标准开关一致，3 项）。105 个真实来源逐板
   A/B（排除 2 张整图）**0 个变化 / 0 异常**，开关打开对普通柜体只增加约 20ms
   （结构分析）。
+  同时修正两处测试漂移：`test/test_side_top.rb` 自 v1.40.2 起一直是红的（该版把宽边框
+  前饰条改成通顶、后层结构板止于顶横板下沿，测试仍按旧行为断言），现在按纠正后的
+  行为分侧断言（前饰条通顶 / 结构板止于顶横板下沿）；`test/test_settings_dialog.rb`
+  补上新开关的渲染、提交与默认关闭三项断言。全套 SketchUp 生成端回归（mid_strip /
+  niche / side_top / asymmetric_side / end_bands / row_doors / upper_split /
+  continuous_shelves / bedside / type_rows / case_template / cross_check / settings）
+  全绿。
 
 ## 22. 已确认不做的方向
 

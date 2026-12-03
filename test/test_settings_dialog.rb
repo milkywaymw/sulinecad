@@ -25,7 +25,10 @@ module SulinecadSettingsDialogTest
     raise '缺少目录浏览回调' unless html.include?('sketchup.browse_cache_dir()')
     raise '缺少闭合矩形门开关' unless html.include?('id="door_from_duplicate_lines"')
     raise '闭合矩形门开关未提交' unless html.include?('door_from_duplicate_lines: q(')
+    raise '缺少结构图拆板开关' unless html.include?('id="use_structural_graph"')
+    raise '结构图拆板开关未提交' unless html.include?('use_structural_graph: q(')
+    raise '结构图拆板开关默认应关闭' unless Sulinecad::Settings::DEFAULTS['use_structural_graph'] == false
 
-    'PASS settings_dialog (JS transport + cache dir UI + door switch)'
+    'PASS settings_dialog (JS transport + cache dir UI + door switch + graph switch)'
   end
 end

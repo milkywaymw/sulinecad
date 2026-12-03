@@ -4,9 +4,13 @@
 #   load '<项目目录>/test/test_side_top.rb'; $su_side_top_test_result
 #
 # 验证「侧板通高按左右分别判断」：
-#   - 某侧侧边线画到柜顶 → 该侧侧板通到柜顶，顶横板/前饰条在该侧收进内边。
+#   - 某侧侧边线画到柜顶 → 该侧通到柜顶，顶横板/前饰条在该侧收进内边。
 #   - 侧边线止于顶横板下沿的一侧 → 侧板止于顶横板下沿，顶横板通到外框。
 #   - 两侧都画到柜顶 → 两侧都通高，顶横板两侧都收进。
+#
+# 注意宽边框（宽于板厚）：v1.40.2 起前饰条保持通顶，后层结构侧板在
+# 被贯穿横线分段时止于顶横板下沿（组件-20261202-225119 纠正）。
+# 所以「通高」看前饰条，「结构板止于顶横板下沿」也要一起验证。
 #
 # 纯数据，不依赖模型里的样本。
 
@@ -64,7 +68,10 @@ module SulinecadSideTopTest
     left = boards.select { |b| b.name == '左侧板' }
     right = boards.select { |b| b.name == '右侧板' }
     top = boards.find { |b| b.name == '前饰条' && z0_mm(b) >= 2749 }
-    raise '两侧都画到柜顶时，左侧板应通到 2800' unless max_z_mm(left) == 2800.0
+    # 左侧 50mm 宽边框：前饰条通到柜顶，后层结构板止于顶横板下沿。
+    raise '两侧都画到柜顶时，左侧前饰条应通到 2800' unless side_trim_max_z(boards, 0.0, 50.0) == 2800.0
+    raise "左侧结构板应止于顶横板下沿 2750，实际 #{max_z_mm(left)}" unless max_z_mm(left) == 2750.0
+    # 右侧 18mm 侧板本身就是结构板，通到柜顶。
     raise '两侧都画到柜顶时，右侧板应通到 2800' unless max_z_mm(right) == 2800.0
     raise '未找到顶部前饰条' unless top
     x0, x1 = x_range_mm(top)
@@ -76,11 +83,18 @@ module SulinecadSideTopTest
     left = boards.select { |b| b.name == '左侧板' }
     right = boards.select { |b| b.name == '右侧板' }
     top = boards.find { |b| b.name == '前饰条' && z0_mm(b) >= 2749 }
-    raise '左侧边线画到柜顶时，左侧板应通到 2800' unless max_z_mm(left) == 2800.0
+    raise '左侧边线画到柜顶时，左侧前饰条应通到 2800' unless side_trim_max_z(boards, 0.0, 50.0) == 2800.0
+    raise "左侧结构板应止于顶横板下沿 2750，实际 #{max_z_mm(left)}" unless max_z_mm(left) == 2750.0
     raise "右侧边线止于 2750 时，右侧板应止于 2750，实际 #{max_z_mm(right)}" unless max_z_mm(right) == 2750.0
     raise '未找到顶部前饰条' unless top
     x0, x1 = x_range_mm(top)
     raise "顶部前饰条应只在左侧收进 (50..1600)，实际 #{[x0, x1].inspect}" unless [x0, x1] == [50.0, 1600.0]
+  end
+
+  # 侧边宽边框拆出的前饰条（与顶部前饰条区分：X 范围是整条侧边）。
+  def side_trim_max_z(boards, x0, x1)
+    trims = boards.select { |b| b.name == '前饰条' && x_range_mm(b) == [x0, x1] }
+    max_z_mm(trims)
   end
 
   def build_case(segments_mm)
