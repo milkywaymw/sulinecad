@@ -194,6 +194,7 @@ module StructuralAnalyzerTest
     assert(top_joint['axis'] == 'x' && (top_joint['position'] - 1000.0).abs < 0.01,
            "顶板拼接位置错误：#{top_joint.inspect}")
     assert(top_joint['handles'] == ['6'], "顶板拼接 Handle 错误：#{top_joint['handles'].inspect}")
+    assert(top_report['counts']['continuous_panels'].zero?, '顶板分段是真实拼接，不应合并为连续板')
     results << 'PASS split-top'
 
     # 15) 侧板分三段：一个组件两条缝
@@ -263,6 +264,57 @@ module StructuralAnalyzerTest
            "开门线不应切分门扇：faces=#{swing_report['normalized']['faces']}")
     assert(swing_report['counts']['doors'] == 1, '门扇应仍是 1 扇')
     results << 'PASS swing-annotation'
+
+    # 20) 同层横板被 18mm 竖隔板切段 → 一块连续板（panel_assembly 语义）
+    split_shelf = [
+      { handle: '1', x1: 0.0, y1: 0.0, x2: 1000.0, y2: 0.0 },
+      { handle: '2', x1: 0.0, y1: 1000.0, x2: 1000.0, y2: 1000.0 },
+      { handle: '3', x1: 0.0, y1: 0.0, x2: 0.0, y2: 1000.0 },
+      { handle: '4', x1: 1000.0, y1: 0.0, x2: 1000.0, y2: 1000.0 },
+      # 竖隔板 18mm：491 ~ 509
+      { handle: '5', x1: 491.0, y1: 0.0, x2: 491.0, y2: 1000.0 },
+      { handle: '6', x1: 509.0, y1: 0.0, x2: 509.0, y2: 1000.0 },
+      # 层板被隔板切成左右两段
+      { handle: '7', x1: 0.0, y1: 480.0, x2: 491.0, y2: 480.0 },
+      { handle: '8', x1: 0.0, y1: 498.0, x2: 491.0, y2: 498.0 },
+      { handle: '9', x1: 509.0, y1: 480.0, x2: 1000.0, y2: 480.0 },
+      { handle: '10', x1: 509.0, y1: 498.0, x2: 1000.0, y2: 498.0 }
+    ]
+    split_shelf_report = Sulinecad::StructuralAnalyzer.analyze(split_shelf)
+    shelves = split_shelf_report['boards'].select { |b| b['kind'] == 'shelf' }
+    assert(shelves.length == 1, "被竖隔板切段的层板应合并为 1 块，实际 #{shelves.length}")
+    assert((shelves.first['width'] - 1000.0).abs < 0.01,
+           "连续层板宽度错误：#{shelves.first['width']}")
+    assert(shelves.first['continuous'] == true, '连续层板应标记 continuous')
+    assert(Array(shelves.first['pieces']).length == 2, '连续层板应保留 2 段证据')
+    assert(split_shelf_report['counts']['continuous_panels'] == 1,
+           "连续板计数错误：#{split_shelf_report['counts'].inspect}")
+    assert(split_shelf_report['assemblies'].none? { |a| a['role'] == 'panel_assembly' },
+           '连续层板不应再产生 panel_assembly')
+    results << 'PASS continuous-shelf'
+
+    # 21) 零厚度分割线切段也视为一块连续板
+    zero_split = [
+      { handle: '1', x1: 0.0, y1: 0.0, x2: 1000.0, y2: 0.0 },
+      { handle: '2', x1: 0.0, y1: 1000.0, x2: 1000.0, y2: 1000.0 },
+      { handle: '3', x1: 0.0, y1: 0.0, x2: 0.0, y2: 1000.0 },
+      { handle: '4', x1: 1000.0, y1: 0.0, x2: 1000.0, y2: 1000.0 },
+      { handle: '5', x1: 500.0, y1: 0.0, x2: 500.0, y2: 1000.0 },
+      { handle: '6', x1: 0.0, y1: 480.0, x2: 1000.0, y2: 480.0 },
+      { handle: '7', x1: 0.0, y1: 498.0, x2: 1000.0, y2: 498.0 }
+    ]
+    zero_report = Sulinecad::StructuralAnalyzer.analyze(zero_split)
+    zero_shelves = zero_report['boards'].select { |b| b['kind'] == 'shelf' }
+    assert(zero_shelves.length == 1, "零厚度分割线应合并为 1 块，实际 #{zero_shelves.length}")
+    assert((zero_shelves.first['width'] - 1000.0).abs < 0.01, '零厚度分割线合并宽度错误')
+    results << 'PASS continuous-zero-split'
+
+    # 22) 关掉合并时回到旧行为（两块 + panel_assembly）
+    legacy = Sulinecad::StructuralAnalyzer.analyze(zero_split, merge_continuous_panels: false)
+    assert(legacy['boards'].count { |b| b['kind'] == 'shelf' } == 2, '关闭合并后应保留 2 段')
+    assert(legacy['assemblies'].any? { |a| a['role'] == 'panel_assembly' },
+           '关闭合并后应产生 panel_assembly')
+    results << 'PASS merge-toggle'
 
     results.join(' | ')
   end

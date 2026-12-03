@@ -471,6 +471,19 @@ Geom::Vector3d.new(origin_x + shift_x, origin_y + shift_y,
   预览与 DXF 解析都会带上图层；无图层时完全退回几何判断。
   Golden Test 扩到 19 项，新增 `door-layer` / `facade-uncertain` /
   `board-layer` / `swing-annotation`。
+- v1.52.0：两件事。
+  1) **连续板语义**：确认「同层横板被竖隔板切段 = 一块连续板」，分析端
+     `merge_continuous_panels` 把这类横板合并成一块逻辑板（`continuous: true`，
+     `pieces` 保留分段证据），不再产出 `panel_assembly`；顶板不合并
+     （顶板分段是真实拼接）；`merge_continuous_panels: false` 可回退。
+     `counts.continuous_panels` 统计连续板。
+  2) **密集图纸性能**：`LoopFinder` 从 O(S²) 改为均匀网格索引（顶点 3×3 邻域、
+     T 型交点按包围盒查格、求交只比同格线段并跳过平行线）。
+     78 个源闭合面集合与旧实现**逐面一致**（摘要 0 差异）；2919 条边
+     8.8s → 0.88s，合成 20200 条边 0.76s。另有 59 个边界/随机用例与旧实现一致。
+     交叉验证 400 条边上限改为语义门槛（排除整图平面图），不再是性能保护。
+  Golden Test 扩到 22 项，新增 `continuous-shelf` / `continuous-zero-split` /
+  `merge-toggle`。
 
 ## 22. 已确认不做的方向
 

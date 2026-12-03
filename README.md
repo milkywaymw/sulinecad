@@ -95,6 +95,12 @@ report = Sulinecad::StructuralAnalyzer.analyze(segments, depth_mm: 600)
 图层带 `门板 / 开门线 / 板件 / 背板` 等语义时优先按图层判断：门扇直接确认，
 开门线等标注不参与拓扑；没有图层时退回几何启发式。
 
+同层横板被竖隔板切段时按工艺口径合并成**一块连续板**（`continuous: true`，
+分段证据在 `pieces` 里），不再当作拼接；顶板分段仍算真实拼接。
+
+闭合面遍历用均匀网格索引，密集图纸也能秒级完成：2919 条边的整图 0.9s，
+2 万条边的合成网格 0.8s。
+
 在 SketchUp 里选中 CAD 线框，菜单 **扩展程序 → Sulinecad → 结构分析预览** 可只读叠加
 显示：蓝=板件、橙=拼接、白=正面、绿=开放、红=歧义；`Esc` 退出，不改模型。
 
@@ -167,7 +173,7 @@ lib/debug_log.rb          调试日志
 ui/settings_dialog.rb     设置面板
 ui/correction_report_dialog.rb 纠正报告面板
 test/test_plugin.rb       回归测试
-tools/                    离线分析 / 导入脚本（analyze_correction、analyze_dxf、import_corrections、diagnose_match、rule_proposals、rule_review）
+tools/                    离线分析 / 导入脚本（analyze_correction、analyze_dxf、import_corrections、diagnose_match、rule_proposals、rule_review、bench_loop_finder）
 docs/                     设计文档、修改机制、自学习方向、结构理解
 TODO.md                   待办 / 已知问题
 ```

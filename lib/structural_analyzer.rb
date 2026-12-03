@@ -133,13 +133,14 @@ module Sulinecad
         lines = []
         lines << "线段 #{counts['segments']}  闭合面 #{counts['faces']}"
         lines << "板件 #{counts['boards']}（层板 #{counts['shelves']} / 顶板 #{counts['tops']} / " \
-                 "侧板分段 #{counts['side_parts']}）"
+                 "侧板分段 #{counts['side_parts']} / 连续板 #{counts['continuous_panels'].to_i}）"
         lines << "拼接组件 #{counts['assemblies']}  拼接缝 #{counts['joints']}"
         lines << "正面区域 #{counts['facades']}（门扇 #{counts['doors'].to_i}）  开放空间 #{counts['openings']}"
         Array(report['boards']).each do |board|
-          lines << format('  %-4s %-10s %8.1f × %-8.1f 厚 %-5.1f %s',
+          suffix = board['continuous'] ? "（连续板 #{Array(board['pieces']).length} 段）" : ''
+          lines << format('  %-4s %-10s %8.1f × %-8.1f 厚 %-5.1f %s%s',
                           board['id'], board['kind'], board['width'], board['height'],
-                          board['thickness'], "Handle #{Array(board['handles']).join('/')}")
+                          board['thickness'], "Handle #{Array(board['handles']).join('/')}", suffix)
         end
         Array(report['assemblies']).each do |assembly|
           joints = Array(assembly['joints']).map do |joint|
@@ -165,7 +166,8 @@ module Sulinecad
           'openings' => [],
           'counts' => {
             'segments' => 0, 'faces' => 0, 'boards' => 0, 'shelves' => 0,
-            'tops' => 0, 'side_parts' => 0, 'facades' => 0, 'doors' => 0, 'openings' => 0,
+            'tops' => 0, 'side_parts' => 0, 'continuous_panels' => 0,
+            'facades' => 0, 'doors' => 0, 'openings' => 0,
             'assemblies' => 0, 'joints' => 0
           },
           'uncertainties' => [{ 'kind' => 'input', 'reason' => '没有可用线段' }]
@@ -402,7 +404,112 @@ module Sulinecad
           end
         end
         boards.each_with_index { |board, i| board['id'] = "b#{i + 1}" }
+        boards = merge_continuous_panels(boards) if merge_panels?(options)
+        renumber_boards(boards)
         [boards, large]
+      end
+
+      # 同层横板被竖隔板切段时，工艺上仍是一块连续板（panel_assembly 语义）。
+      # 只在分析层合并成一块逻辑板，几何证据保留在 pieces 里；
+      # 顶板（top）不合并 —— 顶板分段通常是真实的板件拼接。
+      def merge_panels?(options)
+        value = options[:merge_continuous_panels]
+        value = options['merge_continuous_panels'] if value.nil?
+        value.nil? ? true : value
+      end
+
+      def mergeable_panel?(board)
+        board['orientation'] == 'horizontal' && board['kind'] != 'top'
+      end
+
+      def merge_continuous_panels(boards)
+        verticals = boards.select { |board| board['orientation'] == 'vertical' }
+        mergeable = boards.select { |board| mergeable_panel?(board) }
+        return boards if mergeable.length < 2
+
+        # 先按「同一层」聚成行（y 范围相同），再在行内按 x 排序串成链。
+        rows = []
+        mergeable.each do |board|
+          row = rows.find { |item| near?(item[:y0], board['y0']) && near?(item[:y1], board['y1']) }
+          if row
+            row[:boards] << board
+          else
+            rows << { y0: board['y0'], y1: board['y1'], boards: [board] }
+          end
+        end
+
+        heads = {}
+        consumed = {}
+        rows.each do |row|
+          chain = []
+          row[:boards].sort_by { |board| board['x0'] }.each do |board|
+            if chain.empty?
+              chain = [board]
+            elsif continuous_pieces?(chain.last, board, verticals)
+              chain << board
+            else
+              register_chain(chain, heads, consumed)
+              chain = [board]
+            end
+          end
+          register_chain(chain, heads, consumed) unless chain.empty?
+        end
+
+        boards.each_with_object([]) do |board, out|
+          next if consumed[board.object_id]
+
+          out << (heads[board.object_id] || board)
+        end
+      end
+
+      # 一条链合并成一块板，放在链首的位置；其余段标记为已消费。
+      def register_chain(chain, heads, consumed)
+        return if chain.length < 2
+
+        heads[chain.first.object_id] = combine_pieces(chain)
+        chain.drop(1).each { |board| consumed[board.object_id] = true }
+      end
+
+      # 两段横板算「同一块连续板」的两种情况：
+      #   1. 直接相接（分割线是一条零厚度线）；
+      #   2. 中间正好隔着一块竖隔板（隔板占满两段之间的空隙与板厚）。
+      def continuous_pieces?(left, right, verticals)
+        return true if near?(left['x1'], right['x0'])
+
+        gap0 = left['x1']
+        gap1 = right['x0']
+        return false if gap1 <= gap0
+
+        verticals.any? do |divider|
+          near?(divider['x0'], gap0) && near?(divider['x1'], gap1) &&
+            divider['y0'] <= left['y0'] + TOLERANCE_MM &&
+            divider['y1'] >= left['y1'] - TOLERANCE_MM
+        end
+      end
+
+      def combine_pieces(chain)
+        return chain.first if chain.length == 1
+
+        first = chain.first
+        last = chain.last
+        first.merge(
+          'x1' => last['x1'],
+          'width' => last['x1'] - first['x0'],
+          'handles' => chain.flat_map { |board| Array(board['handles']) }.uniq.sort,
+          'layers' => chain.flat_map { |board| Array(board['layers']) }.uniq.sort,
+          'faces' => chain.map { |board| board['face'] },
+          'pieces' => chain.map do |board|
+            { 'face' => board['face'], 'x0' => board['x0'], 'x1' => board['x1'],
+              'width' => board['width'] }
+          end,
+          'continuous' => true
+        )
+      end
+
+      # 合并后重新编号，保证 id 连续且与 parts / 统计一致。
+      def renumber_boards(boards)
+        boards.each_with_index { |board, i| board['id'] = "b#{i + 1}" }
+        boards
       end
 
       def board_face?(face)
@@ -431,6 +538,7 @@ module Sulinecad
           'layer_role' => layer_role(face['layers']),
           'handles' => face['handles'],
           'layers' => face['layers'],
+          'continuous' => false,
           'face' => face['index']
         }
       end
@@ -611,6 +719,7 @@ module Sulinecad
           'shelves' => boards.count { |board| board['kind'] == 'shelf' },
           'tops' => boards.count { |board| board['kind'] == 'top' },
           'side_parts' => boards.count { |board| %w[left_side right_side].include?(board['kind']) },
+          'continuous_panels' => boards.count { |board| board['continuous'] },
           'facades' => facades.length,
           'doors' => facades.count { |facade| facade['role'] == 'door' },
           'openings' => openings.length,

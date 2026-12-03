@@ -102,7 +102,7 @@ module Sulinecad
       lines = []
       lines << "结构预览：线段 #{counts['segments']}  闭合面 #{counts['faces']}"
       lines << "板件 #{counts['boards']}（层板 #{counts['shelves']} / 顶板 #{counts['tops']} / " \
-               "侧板分段 #{counts['side_parts']}）"
+               "侧板分段 #{counts['side_parts']} / 连续板 #{counts['continuous_panels'].to_i}）"
       lines << "拼接 #{counts['assemblies']} 处 / 缝 #{counts['joints']} 条；" \
                "正面 #{counts['facades']}（门扇 #{counts['doors'].to_i}）  开放 #{counts['openings']}  " \
                "歧义 #{Array(@report['uncertainties']).length}"

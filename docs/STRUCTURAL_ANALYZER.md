@@ -107,6 +107,7 @@ Sulinecad::StructurePreview.run                # 分析并进入预览
 | TopologyBuilder | T 型交点切分 + 半边遍历闭合面 | `LoopFinder.find_faces` |
 | BoardExtractor | 短边 ≤ 80mm、长宽比 ≥ 3、长边 ≥ 100mm 的闭合面当板件 | `board_face?` |
 | 板件分类 | 横带厚 ≤ 25mm → 层板；贴顶 → 顶板；竖带贴左右外框 → 侧板 | `board_kind` |
+| 连续板合并 | 同层横板被竖隔板切段 → 合并为一块连续板（v1.52.0） | `merge_continuous_panels` |
 | OpeningAnalyzer | 大面与层板共享水平边、且不在最低层板之下 → 开放空间 | `open_space?` |
 | FacadeAnalyzer | 图层标明门板 → 门扇；否则其余大面 → 正面区域候选（封板待定） | `classify_large` |
 | 图层语义 | 门板 / 背板 / 板件 / 见光板 / 开门线 / 五金 / 范围框 | `layer_role` |
@@ -146,6 +147,19 @@ CAD 图层能直接说明构件语义时，按「块名 → 图层 → 几何」
 
 没有可识别图层时完全退回几何判断，行为与 v1.0 一致。
 
+### 连续板（v1.52.0）
+
+工艺口径：**同层横板被竖隔板切段时，是一块连续板**（原 `panel_assembly` 语义）。
+
+分析端把这种横板合并成一块逻辑板，不再产出 `panel_assembly` 拼接：
+
+- `continuous: true`，`pieces` 保留每段的 `face` / `x0` / `x1` / `width` 证据；
+- `counts.continuous_panels` 统计连续板数量；
+- 两种情况都合并：① 两段直接相接（零厚度分割线）；② 中间正好隔着一块竖隔板
+  （隔板占满空隙且覆盖板厚）；
+- **顶板（`top`）不合并** —— 顶板分段通常是真实的板件拼接，仍输出 `top_panel`；
+- 传 `merge_continuous_panels: false` 可回到旧行为（两块 + `panel_assembly`）。
+
 ## Golden Test 001
 
 **四开间衣柜 + 右侧三层开放格 + 拼接侧板**（19 条原始 LINE）。
@@ -168,16 +182,21 @@ ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_t
 # PASS segments | PASS faces | PASS shelves | PASS top | PASS side-parts | PASS joint |
 # PASS not-merged | PASS facades | PASS openings | PASS handles | PASS no-false-joint |
 # PASS dxf | PASS normalize-origin | PASS split-top | PASS split-side |
-# PASS door-layer | PASS facade-uncertain | PASS board-layer | PASS swing-annotation
+# PASS door-layer | PASS facade-uncertain | PASS board-layer | PASS swing-annotation |
+# PASS continuous-shelf | PASS continuous-zero-split | PASS merge-toggle
 ```
 
 反例也覆盖了：没有拼接缝的侧板仍是 **1 块**，不会凭空拆成两块（`PASS no-false-joint`）。
 
-另外两组几何：
+另外几组几何：
 - **分段顶板**（`PASS split-top`）：顶板沿 X 方向分成两块，输出 1 个 `top_panel`
-  拼接组件 + 1 条 `axis=x` 的缝。
+  拼接组件 + 1 条 `axis=x` 的缝；顶板不合并。
 - **三段侧板**（`PASS split-side`）：侧板被两条横线分成三段，输出 1 个
   `right_side_panel` 组件 + 2 条缝（800 / 1400）。
+- **连续层板**（`PASS continuous-shelf`）：18mm 竖隔板把层板切成两段，合并成
+  1 块 1000mm 宽连续板，`pieces` 保留 2 段证据，不再产生 `panel_assembly`。
+- **零厚度分割线**（`PASS continuous-zero-split`）：两段直接相接也合并。
+- **关闭合并**（`PASS merge-toggle`）：`merge_continuous_panels: false` 回到旧行为。
 
 ## 与现有生成端的关系
 
@@ -206,8 +225,8 @@ ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_t
 | 分析识别到侧板、生成 0 块 | `side_missing`（生成端漏板） |
 | 分析没识别到侧板 | 跳过断点比较（生成端可能补了图中未画的内边线） |
 
-`panel_assembly`（同层横板被竖板切成两段）**不算**侧板拼接，不参与比较——
-它到底是「一整块层板」还是「两块层板」，要靠柜体分隔/门板规则确认。
+`panel_assembly`（同层横板被竖板切成两段）**不算**侧板拼接，不参与比较。
+v1.52.0 起这类横板在分析端已按工艺口径合并成一块连续板，`panel_assembly` 不再出现。
 
 SketchUp 里：**扩展程序 → Sulinecad → 结构交叉验证**。对每个 DWG 源临时生成
 柜体、比对、立即删除，模型保持原样；也可只选中一个源验证单个柜体。
@@ -230,14 +249,45 @@ ruby -e 'load "test/test_structure_cross_check.rb"; puts $su_structure_cross_che
 
 - 只解析 DXF 的 `LINE`，不支持 `LWPOLYLINE` / `POLYLINE` / 圆弧 / 块参照；
 - 板件判定依赖正立面窄带启发式，斜线、异形板、非常规比例需要更多规则；
-- 闭合面遍历在密集整图（上千条边）上会明显变慢；交叉验证默认跳过超过 400 条边的源；
 - 「开放空间 vs 门板」只按层板关系推断，最终仍需门板材质/规则确认；
 - 拼接只识别「同一条线上相邻」，不判断对接/搭接/连接件等工艺；
 - 尚未接管 `CabinetBuilder`；现有生成结果不受影响。
 
+## 性能（v1.52.0）
+
+`LoopFinder` 原来对每条边线性查顶点、对每对线段求交，密集图纸上是 O(S²)。
+v1.52.0 改成**均匀网格索引**：
+
+| 环节 | 做法 |
+| --- | --- |
+| 顶点合并 | 3×3 邻域查询，平均 O(1) |
+| T 型交点 | 只查线段包围盒覆盖的网格单元 |
+| 线段求交 | 只比较落在同一网格单元的线段对，并跳过平行线 |
+
+实测（纯 Ruby，78 个 DWG 源）：
+
+| 图纸 | 边数 | 闭合面 | 改前 | 改后 |
+| --- | --- | --- | --- | --- |
+| 单个柜体立面 | 19 | 17 | 0.001s | 0.001s |
+| 整图平面图 `国际花城04` | 2919 | 913 | 8.8s | 0.88s |
+| 合成 100×100 网格 | 20200 | 10000 | — | 0.76s |
+
+78 个源的闭合面集合与旧实现**逐面完全一致**（SHA256 摘要对比 0 差异），
+另有 59 个边界/随机用例（空输入、单线、重复线、零长度、共线重叠、
+T 型交点、抖动端点）与旧实现结果一致。
+
+复现（不需要真实图纸）：
+
+```bash
+ruby tools/bench_loop_finder.rb          # 20×20 / 50×50 / 100×100
+ruby tools/bench_loop_finder.rb 200 200  # 自定义网格
+```
+
+交叉验证的 400 条边上限因此改为**语义**门槛（排除整图平面图），不再是性能保护。
+
 ## 下一步
 
 1. 用更多真实图纸扩充 Golden Test，覆盖异形、斜线、多列拼接；
-2. 做「分析结论 ↔ 生成板件」交叉验证：拼接位置、侧板分段数必须一致；
-3. 把 `BoardAssembly` 接到生成端，处理非通宽线的拼接（现有逻辑只认 `full_width_splits`）；
+2. 把 `BoardAssembly` 接到生成端，处理非通宽线的拼接（现有逻辑只认 `full_width_splits`）；
+3. 门扇与开放空间的关联（门扇覆盖了哪个开口、开向）；
 4. 逐步接管旧判断，接管前必须跑现有 42 个来源的逐板回归。
