@@ -42,8 +42,8 @@ module SulinecadUpperSplitTest
       unless (z0_mm(side) - 18.0).abs < 0.5 && (z1_mm(side) - 2680.0).abs < 0.5
         raise "开放格侧板高度错误：#{z0_mm(side)}..#{z1_mm(side)}"
       end
-      # 侧板要一直做到背板（理想组件 y 18..350），不能停在背板前侧。
-      unless (y0_mm(side) - 18.0).abs < 0.5 && (y1_mm(side) - 350.0).abs < 0.5
+      # 侧板到背板前侧为止（理想组件 y 18..332，350 深），不压进背板。
+      unless (y0_mm(side) - 18.0).abs < 0.5 && (y1_mm(side) - 332.0).abs < 0.5
         raise "开放格侧板深度错误：#{y0_mm(side)}..#{y1_mm(side)}"
       end
       'PASS upper-split-by-columns + open-bay-side'
