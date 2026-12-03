@@ -76,6 +76,7 @@ module SulinecadCadSourceTest
       created_definitions << cabinet
       board = cabinet.entities.add_group
       board.name = '前饰条'
+      created_definitions << board.definition
       board_top = model.entities.add_instance(cabinet, Geom::Transformation.new)
       created_instances << board_top
       assert(!Sulinecad::CadSource.source?(board_top), '普通柜体不应识别为 CAD 来源')
@@ -115,8 +116,13 @@ module SulinecadCadSourceTest
         'PASS nested-source | PASS runner-discovery'
     ensure
       created_instances.each { |entity| entity.erase! rescue nil }
-      created_definitions.reverse_each do |definition|
-        model.definitions.remove(definition) rescue nil
+      # 两遍：先删已经没有实例的，再删因为父定义被删而变成孤立的。
+      2.times do
+        created_definitions.reverse_each do |definition|
+          model.definitions.remove(definition) if definition.valid? && definition.instances.empty?
+        rescue StandardError
+          nil
+        end
       end
     end
   end
