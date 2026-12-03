@@ -105,13 +105,13 @@ Sulinecad::StructurePreview.run                # 分析并进入预览
 | --- | --- | --- |
 | GeometryNormalizer | 合并端点、去重、去零长度 | `normalize` / `dedupe` |
 | TopologyBuilder | T 型交点切分 + 半边遍历闭合面 | `LoopFinder.find_faces` |
-| BoardExtractor | 短边 ≤ 80mm、长宽比 ≥ 3、长边 ≥ 100mm 的闭合面当板件 | `board_face?` |
+| BoardExtractor | 短边 ≤ 80mm、长宽比 ≥ 3、长边 ≥ 100mm 的闭合面当板件；贴外框单侧边、宽度 ≤ 总宽 15% 的竖面也算侧板（v1.54.0） | `board_face?` / `side_face?` |
 | 板件分类 | 横带厚 ≤ 25mm → 层板；贴顶 → 顶板；竖带贴左右外框 → 侧板 | `board_kind` |
 | 连续板合并 | 同层横板被竖隔板切段 → 合并为一块连续板（v1.52.0） | `merge_continuous_panels` |
 | OpeningAnalyzer | 大面与层板共享水平边、且不在最低层板之下 → 开放空间 | `open_space?` |
 | FacadeAnalyzer | 图层标明门板 → 门扇；否则其余大面 → 正面区域候选（封板待定） | `classify_large` |
 | 图层语义 | 门板 / 背板 / 板件 / 见光板 / 开门线 / 五金 / 范围框 | `layer_role` |
-| JointDetector | 同 x 范围相邻的竖板 / 同 y 范围相邻的横板 → 拼接组件 | `detect_joints` |
+| JointDetector | 同 x 范围相邻的竖板 / 同 y 范围相邻的横板 → 拼接组件；左右侧板按左右分组，不要求两段 x 范围相同（v1.54.0） | `detect_joints` |
 | ParameterResolver | 补 `depth`（来自 `depth_mm`），缺失项进 `uncertainties` | `depth_option` |
 | StructuralInference | 汇总统计、歧义项、保留 Handle 证据 | `counts` / `uncertainties` |
 
@@ -160,6 +160,22 @@ CAD 图层能直接说明构件语义时，按「块名 → 图层 → 几何」
 - **顶板（`top`）不合并** —— 顶板分段通常是真实的板件拼接，仍输出 `top_panel`；
 - 传 `merge_continuous_panels: false` 可回到旧行为（两块 + `panel_assembly`）。
 
+### 变宽度侧板（v1.54.0）
+
+正立面里侧板不一定始终 18 / 50mm 宽：下段可能是 50mm 的结构侧板，上段加宽到
+150mm 做收口或见光面。旧版只认短边 ≤ 80mm 的窄带，上段整块被丢弃，侧板只剩
+下段，拼接也随之消失。
+
+现在补一条 `side_face?`：**贴外框单侧边、竖直（高 > 宽）、高度 ≥ 100mm、
+宽度 ≤ 总宽 15%** 的面同样当侧板。三条边界保证不误判：
+
+- 整面大板同时贴左右两条边 → `touches_left ^ touches_right` 为假，不算侧板；
+- 图层已标明 `门板` / `背板` → 直接排除，窄高门扇不会被当成侧板；
+- 超过总宽 15% 的竖面仍留给正面区域，不硬当侧板。
+
+拼接分组也改了：左右侧板按 `left_side` / `right_side` 分组，而不是按精确
+`x0..x1`。这样 50mm + 150mm 两段仍归到同一侧，缝位置照常输出。
+
 ## Golden Test 001
 
 **四开间衣柜 + 右侧三层开放格 + 拼接侧板**（19 条原始 LINE）。
@@ -183,7 +199,7 @@ ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_t
 # PASS not-merged | PASS facades | PASS openings | PASS handles | PASS no-false-joint |
 # PASS dxf | PASS normalize-origin | PASS split-top | PASS split-side |
 # PASS door-layer | PASS facade-uncertain | PASS board-layer | PASS swing-annotation |
-# PASS continuous-shelf | PASS continuous-zero-split | PASS merge-toggle
+# PASS continuous-shelf | PASS continuous-zero-split | PASS merge-toggle | PASS wide-side
 ```
 
 反例也覆盖了：没有拼接缝的侧板仍是 **1 块**，不会凭空拆成两块（`PASS no-false-joint`）。
@@ -197,6 +213,8 @@ ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_t
   1 块 1000mm 宽连续板，`pieces` 保留 2 段证据，不再产生 `panel_assembly`。
 - **零厚度分割线**（`PASS continuous-zero-split`）：两段直接相接也合并。
 - **关闭合并**（`PASS merge-toggle`）：`merge_continuous_panels: false` 回到旧行为。
+- **变宽度侧板**（`PASS wide-side`）：右侧下段 50mm、上段 150mm，识别为同一侧
+  两段，缝在 2127；同形状但图层是门板时不会被当成侧板。
 
 ## 与现有生成端的关系
 
@@ -259,6 +277,9 @@ ruby -e 'load "test/test_structure_cross_check.rb"; puts $su_structure_cross_che
 # PASS empty | PASS ignore-panel-assembly | PASS report
 ```
 
+真实数据（79 个 DWG 源，v1.54.0）：**78 通过、0 不一致、1 跳过**（2919 条边的
+整图平面图，超过 400 条边的语义门槛）。
+
 ## 当前局限
 
 - 只解析 DXF 的 `LINE`，不支持 `LWPOLYLINE` / `POLYLINE` / 圆弧 / 块参照；
@@ -268,8 +289,10 @@ ruby -e 'load "test/test_structure_cross_check.rb"; puts $su_structure_cross_che
 - 只有「连续层板」这一条已接入 `CabinetBuilder`（v1.53.0），其余结构结论仍不接管生成；
 - 竖隔板本身目前不会单独生成板件（只在门板/开放格交界处补 `见光板`），
   连续层板跨过的是图中画的隔板位置；
-- `LoopFinder` 在 SketchUp 自带的 Ruby 3.2.2 下，薄板几何可能产生零长度原子边、
-  吞掉薄面（同一用例在命令行 Ruby 3.3 正常）。生成端用原始线段兜底，分析端待单独修复。
+- 生成端的侧板固定按 18mm 板厚出板，不还原 CAD 里加宽到 150mm 的收口面板
+  （分析端已能识别为同一侧板并比对拼接，v1.54.0）；
+- `LoopFinder` 在 SketchUp 自带 Ruby 3.2.2 下曾因容差合并产生零长度原子边、
+  吞掉薄面；v1.54.0 起在建边前对顶点索引去重（`indices.uniq!`），已修。
 
 ## 性能（v1.52.0）
 

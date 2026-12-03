@@ -316,6 +316,37 @@ module StructuralAnalyzerTest
            '关闭合并后应产生 panel_assembly')
     results << 'PASS merge-toggle'
 
+    # 23) 侧板上宽下窄（50 → 150mm）：仍算同一块侧板的两段拼接
+    wide_side = [
+      { handle: '1', x1: 0.0, y1: 0.0, x2: 2050.0, y2: 0.0 },
+      { handle: '2', x1: 0.0, y1: 2840.0, x2: 2050.0, y2: 2840.0 },
+      { handle: '3', x1: 0.0, y1: 0.0, x2: 0.0, y2: 2840.0 },
+      { handle: '4', x1: 2050.0, y1: 0.0, x2: 2050.0, y2: 2840.0 },
+      { handle: '5', x1: 2000.0, y1: 0.0, x2: 2000.0, y2: 2127.0 },
+      { handle: '6', x1: 1900.0, y1: 2127.0, x2: 1900.0, y2: 2840.0 },
+      { handle: '7', x1: 1900.0, y1: 2127.0, x2: 2050.0, y2: 2127.0 }
+    ]
+    wide_report = Sulinecad::StructuralAnalyzer.analyze(wide_side, depth_mm: 402)
+    wide_sides = wide_report['boards'].select { |b| b['kind'] == 'right_side' }
+    assert(wide_sides.length == 2, "变宽度侧板应为 2 段，实际 #{wide_sides.length}")
+    assert((wide_sides.map { |b| b['thickness'] }.sort - [50.0, 150.0]).all? { |v| v.abs < 0.01 },
+           "侧板宽度错误：#{wide_sides.map { |b| b['thickness'] }.inspect}")
+    wide_assembly = wide_report['assemblies'].first
+    assert(wide_assembly && wide_assembly['role'] == 'right_side_panel', '变宽度侧板拼接角色错误')
+    assert(wide_assembly['joints'].map { |j| j['position'] } == [2127.0],
+           "变宽度侧板拼接位置错误：#{wide_assembly['joints'].map { |j| j['position'] }.inspect}")
+    assert(wide_report['boards'].none? { |b| (b['x0'] - 0.0).abs < 0.01 && (b['x1'] - 2050.0).abs < 0.01 },
+           '通宽大面被误判为侧板')
+
+    # 窄高门板（图层已标明门板）不能被当成变宽度侧板
+    narrow_door = wide_side.map do |seg|
+      %w[6 7].include?(seg[:handle]) ? seg.merge(layer: 'afu-门板') : seg
+    end
+    narrow_report = Sulinecad::StructuralAnalyzer.analyze(narrow_door, depth_mm: 402)
+    assert(narrow_report['boards'].count { |b| b['kind'] == 'right_side' } == 1,
+           '门板图层的窄高面被误判为侧板')
+    results << 'PASS wide-side'
+
     results.join(' | ')
   end
 

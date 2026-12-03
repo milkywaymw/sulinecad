@@ -108,6 +108,10 @@ module Sulinecad
           ]
           vertex_index(vertices, point, tol, vertex_grid)
         end
+        # 相邻 t 可能因容差合并映射到同一个顶点；若不去重，会生成零长度
+        # 原子边。零长度边没有方向，会破坏半边结构的「反向边」查找，
+        # 导致整块面丢失（Ruby 3.2.2 下尤其明显）。
+        indices.uniq!
         indices.each_cons(2) do |u, v|
           atomic << (u < v ? [u, v] : [v, u])
         end

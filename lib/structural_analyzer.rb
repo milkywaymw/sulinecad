@@ -34,6 +34,9 @@ module Sulinecad
     # 窄带的长宽比门槛，避免把普通小矩形当板。
     ASPECT_MIN = 3.0
     MIN_STRIP_LENGTH_MM = 100.0
+    # 侧板可能比 80mm 宽（端部变宽 / 见光侧加宽）；只要贴外框单侧边、
+    # 宽度不超过总宽的这个比例，仍按侧板处理。
+    SIDE_MAX_RATIO = 0.15
 
     # 图层语义（优先级：块名 → 图层 → 几何）。CAD 图层能直接说明「这是门板 /
     # 背板 / 板件」时，不再靠窄带启发式猜。匹配是宽松的：图层名里带关键词即可。
@@ -397,7 +400,7 @@ module Sulinecad
         boards = []
         large = []
         faces.each do |face|
-          if board_face?(face)
+          if board_face?(face) || side_face?(face, bounds)
             boards << board_from_face(face, bounds, options)
           else
             large << face
@@ -521,6 +524,24 @@ module Sulinecad
           long >= MIN_STRIP_LENGTH_MM && long >= thin * ASPECT_MIN
       end
 
+      # 变宽度侧板：正立面里侧板可能加宽到 150mm 左右（端部见光 / 收口），
+      # 超过 STRIP_MAX_MM 但仍是同一块侧板。只认「贴外框单侧边 + 足够高 +
+      # 宽度不超过总宽 15%」的竖面；整面大板同时贴两条边，不会被误判。
+      def side_face?(face, bounds)
+        return false unless bounds
+        # 图层已说明是门板 / 背板时，即使又窄又高也不当侧板。
+        return false if %w[door back].include?(layer_role(face['layers']))
+
+        width = face['width']
+        height = face['height']
+        return false unless height > width && height >= MIN_STRIP_LENGTH_MM
+        return false if width > (bounds['x1'] - bounds['x0']) * SIDE_MAX_RATIO
+
+        touches_left = near?(face['bbox']['x0'], bounds['x0'])
+        touches_right = near?(face['bbox']['x1'], bounds['x1'])
+        touches_left ^ touches_right
+      end
+
       def board_from_face(face, bounds, options)
         width = face['width']
         height = face['height']
@@ -625,8 +646,16 @@ module Sulinecad
 
       def vertical_assemblies(boards, segments)
         vertical = boards.select { |board| board['orientation'] == 'vertical' }
-        vertical.group_by { |board| [round(board['x0']), round(board['x1'])] }
-                .filter_map do |_range, parts|
+        side_boards, other_boards = vertical.partition do |board|
+          %w[left_side right_side].include?(board['kind'])
+        end
+        # 侧板按左右分组，而不是按精确 x 范围：侧板加宽后上下两段的 x 范围
+        # 可能不同（如 50mm + 150mm），但仍是同一侧的拼接。
+        groups = side_boards.group_by { |board| board['kind'] }
+        groups = groups.merge(other_boards.group_by do |board|
+          [round(board['x0']), round(board['x1'])]
+        end)
+        groups.filter_map do |_range, parts|
           next if parts.length < 2
 
           sorted = parts.sort_by { |board| board['y0'] }
