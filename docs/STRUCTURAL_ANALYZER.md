@@ -108,7 +108,8 @@ Sulinecad::StructurePreview.run                # 分析并进入预览
 | BoardExtractor | 短边 ≤ 80mm、长宽比 ≥ 3、长边 ≥ 100mm 的闭合面当板件 | `board_face?` |
 | 板件分类 | 横带厚 ≤ 25mm → 层板；贴顶 → 顶板；竖带贴左右外框 → 侧板 | `board_kind` |
 | OpeningAnalyzer | 大面与层板共享水平边、且不在最低层板之下 → 开放空间 | `open_space?` |
-| FacadeAnalyzer | 其余大面 → 正面区域候选（门扇/封板待定） | `classify_large` |
+| FacadeAnalyzer | 图层标明门板 → 门扇；否则其余大面 → 正面区域候选（封板待定） | `classify_large` |
+| 图层语义 | 门板 / 背板 / 板件 / 见光板 / 开门线 / 五金 / 范围框 | `layer_role` |
 | JointDetector | 同 x 范围相邻的竖板 / 同 y 范围相邻的横板 → 拼接组件 | `detect_joints` |
 | ParameterResolver | 补 `depth`（来自 `depth_mm`），缺失项进 `uncertainties` | `depth_option` |
 | StructuralInference | 汇总统计、歧义项、保留 Handle 证据 | `counts` / `uncertainties` |
@@ -118,12 +119,32 @@ Sulinecad::StructurePreview.run                # 分析并进入预览
 
 ### 为什么能区分「开放格」和「门板」
 
-纯正立面无法判断一个大面到底有没有门，所以 v1.0 只做**候选分类**：
+纯正立面无法判断一个大面到底有没有门，所以没有图层时只做**候选分类**：
 
 - 与层板共享水平边、且位于最低层板之上的大面 → 开放空间；
 - 其余大面 → 正面区域，并在 `uncertainties` 里注明「是否门扇需门板规则确认」。
 
 这是保守做法：宁可把门板标成「待确认」，也不擅自决定。
+
+### 图层语义（v1.51.0）
+
+CAD 图层能直接说明构件语义时，按「块名 → 图层 → 几何」的优先级先看图层。
+图层名里带关键词即可识别（大小写不敏感）：
+
+| 图层关键词 | 角色 | 行为 |
+| --- | --- | --- |
+| `门板` / `door` | `door` | 直接判为门扇，`certain: true`，不再进 `uncertainties` |
+| `开门线` / `开向` / `swing` | `swing` | 标注线，**不参与**闭合面与板件拓扑 |
+| `背板` / `back` | `back` | 不参与正面区域 / 开放空间分类 |
+| `板件` / `panel` | `panel` | 板件带 `layer_role: panel` |
+| `见光板` / `visible` | `visible` | 板件带 `layer_role: visible` |
+| `五金` / `hardware` | `hardware` | 标注，不参与拓扑 |
+| `范围框` / `范围填充` / `frame` | `frame` | 标注，不参与拓扑 |
+
+关键点：`开门线` 这类标注必须先剔除，否则一条从门角到门心的斜线会把门扇切成
+两个三角形。剔除后门扇保持一个完整面。`input.annotations` 记录被剔除的标注数量。
+
+没有可识别图层时完全退回几何判断，行为与 v1.0 一致。
 
 ## Golden Test 001
 
@@ -146,7 +167,8 @@ Sulinecad::StructurePreview.run                # 分析并进入预览
 ruby -e 'load "test/test_structural_analyzer.rb"; puts $su_structural_analyzer_test_result'
 # PASS segments | PASS faces | PASS shelves | PASS top | PASS side-parts | PASS joint |
 # PASS not-merged | PASS facades | PASS openings | PASS handles | PASS no-false-joint |
-# PASS dxf | PASS normalize-origin | PASS split-top | PASS split-side
+# PASS dxf | PASS normalize-origin | PASS split-top | PASS split-side |
+# PASS door-layer | PASS facade-uncertain | PASS board-layer | PASS swing-annotation
 ```
 
 反例也覆盖了：没有拼接缝的侧板仍是 **1 块**，不会凭空拆成两块（`PASS no-false-joint`）。

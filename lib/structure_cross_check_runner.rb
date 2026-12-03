@@ -19,6 +19,7 @@ module Sulinecad
       def run(model = Sketchup.active_model, settings_override: { 'use_cases' => false }, &progress)
         return [] if model.nil?
 
+        before = model.definitions.to_a
         definitions = source_definitions(model)
         results = []
         definitions.each_with_index do |definition, index|
@@ -26,6 +27,18 @@ module Sulinecad
           results << check_definition(model, definition, settings_override)
         end
         results
+      ensure
+        purge_added_definitions(model, before) if model && before
+      end
+
+      # 临时柜体连同它内部的 Group 定义会在 Definitions 里留下未使用的定义。
+      # 只清理本次新增、且已无实例的定义，不动用户原有的定义。
+      def purge_added_definitions(model, before)
+        (model.definitions.to_a - before).each do |definition|
+          model.definitions.remove(definition) if definition.valid? && definition.instances.empty?
+        rescue StandardError => e
+          DebugLog.log("cross check purge failed: #{e.message}")
+        end
       end
 
       # 有选择集时只验证选中的源，否则验证模型里所有 DWG 组件。

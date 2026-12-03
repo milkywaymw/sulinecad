@@ -92,6 +92,9 @@ report = Sulinecad::StructuralAnalyzer.analyze(segments, depth_mm: 600)
 → 8 个正面区域 → 3 个开放空间 → 1 处 Y=2127 拼接缝。详见
 [`docs/STRUCTURAL_ANALYZER.md`](docs/STRUCTURAL_ANALYZER.md)。
 
+图层带 `门板 / 开门线 / 板件 / 背板` 等语义时优先按图层判断：门扇直接确认，
+开门线等标注不参与拓扑；没有图层时退回几何启发式。
+
 在 SketchUp 里选中 CAD 线框，菜单 **扩展程序 → Sulinecad → 结构分析预览** 可只读叠加
 显示：蓝=板件、橙=拼接、白=正面、绿=开放、红=歧义；`Esc` 退出，不改模型。
 

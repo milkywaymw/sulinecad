@@ -9,7 +9,8 @@ module Sulinecad
 
     # 递归收集边线，并把局部坐标变换到模型世界坐标。
     # 返回 [[x1, y1], [x2, y2]] 形式的 XY 线段数组。
-    def self.collect_edges(entities, transform = nil, out = [])
+    # 传入 layers 时，同步收集每条边所在的图层名（与 out 一一对应）。
+    def self.collect_edges(entities, transform = nil, out = [], layers = nil)
       identity = transform || Geom::Transformation.new
       entities.each do |entity|
         case entity
@@ -17,10 +18,11 @@ module Sulinecad
           p1 = identity * entity.start.position
           p2 = identity * entity.end.position
           out << [[p1.x, p1.y], [p2.x, p2.y]]
+          layers << entity.layer.name if layers
         when Sketchup::ComponentInstance
-          collect_edges(entity.definition.entities, identity * entity.transformation, out)
+          collect_edges(entity.definition.entities, identity * entity.transformation, out, layers)
         when Sketchup::Group
-          collect_edges(entity.entities, identity * entity.transformation, out)
+          collect_edges(entity.entities, identity * entity.transformation, out, layers)
         end
       end
       out

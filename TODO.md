@@ -463,6 +463,14 @@ Geom::Vector3d.new(origin_x + shift_x, origin_y + shift_y,
   实测模型里 78 个 DWG 源：**77 个通过，0 个不一致**；`国际花城04.dwg`
   （2919 条边）因闭合面遍历退化被跳过。新增纯数据测试 7 项。
   这说明现有生成端对侧板拼接的判断与结构分析结论一致，接管生成暂时没有收益。
+- v1.51.0：结构引擎接入**图层语义**（优先级：块名 → 图层 → 几何）。图层名带
+  `门板 / door` 的大面直接判为门扇（`certain: true`），不再进 `uncertainties`；
+  `背板` 不参与正面/开放分类；`板件` / `见光板` 写入 `layer_role`；
+  `开门线 / 开向 / 五金 / 范围框` 视为标注，**不参与**闭合面与板件拓扑
+  （否则开门斜线会把门扇切成三角形）。`collect_edges` 增加可选图层输出，
+  预览与 DXF 解析都会带上图层；无图层时完全退回几何判断。
+  Golden Test 扩到 19 项，新增 `door-layer` / `facade-uncertain` /
+  `board-layer` / `swing-annotation`。
 
 ## 22. 已确认不做的方向
 

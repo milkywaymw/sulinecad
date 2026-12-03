@@ -35,10 +35,28 @@ module Sulinecad
     ASPECT_MIN = 3.0
     MIN_STRIP_LENGTH_MM = 100.0
 
+    # 图层语义（优先级：块名 → 图层 → 几何）。CAD 图层能直接说明「这是门板 /
+    # 背板 / 板件」时，不再靠窄带启发式猜。匹配是宽松的：图层名里带关键词即可。
+    LAYER_ROLES = [
+      ['door', /门板|door/i],
+      ['swing', /开门线|开向|swing/i],
+      ['back', /背板|back/i],
+      ['visible', /见光板|visible/i],
+      ['panel', /板件|panel/i],
+      ['hardware', /五金|hardware/i],
+      ['frame', /范围框|范围填充|frame/i]
+    ].freeze
+
     class << self
       # 主入口：线框 → 结构报告。
       def analyze(segments, options = {})
-        segs = dedupe(normalize(segments))
+        all = dedupe(normalize(segments))
+        return empty_report(options) if all.empty?
+
+        # 开门线 / 五金 / 范围框是标注，不是结构线：不参与闭合面与板件识别，
+        # 否则门扇会被开门线切成三角形，范围框会被当成柜体外框。
+        annotations = all.select { |seg| annotation_layer?(seg[:layer]) }
+        segs = all - annotations
         return empty_report(options) if segs.empty?
 
         segs = translate_to_origin(segs) if normalize_origin?(options)
@@ -55,7 +73,7 @@ module Sulinecad
         {
           'schema' => SCHEMA_VERSION,
           'units' => 'mm',
-          'input' => input_summary(segs, bounds),
+          'input' => input_summary(all, bounds).merge('annotations' => annotations.length),
           'normalized' => {
             'vertices' => count_vertices(segs),
             'faces' => faces.length
@@ -117,7 +135,7 @@ module Sulinecad
         lines << "板件 #{counts['boards']}（层板 #{counts['shelves']} / 顶板 #{counts['tops']} / " \
                  "侧板分段 #{counts['side_parts']}）"
         lines << "拼接组件 #{counts['assemblies']}  拼接缝 #{counts['joints']}"
-        lines << "正面区域 #{counts['facades']}  开放空间 #{counts['openings']}"
+        lines << "正面区域 #{counts['facades']}（门扇 #{counts['doors'].to_i}）  开放空间 #{counts['openings']}"
         Array(report['boards']).each do |board|
           lines << format('  %-4s %-10s %8.1f × %-8.1f 厚 %-5.1f %s',
                           board['id'], board['kind'], board['width'], board['height'],
@@ -147,7 +165,7 @@ module Sulinecad
           'openings' => [],
           'counts' => {
             'segments' => 0, 'faces' => 0, 'boards' => 0, 'shelves' => 0,
-            'tops' => 0, 'side_parts' => 0, 'facades' => 0, 'openings' => 0,
+            'tops' => 0, 'side_parts' => 0, 'facades' => 0, 'doors' => 0, 'openings' => 0,
             'assemblies' => 0, 'joints' => 0
           },
           'uncertainties' => [{ 'kind' => 'input', 'reason' => '没有可用线段' }]
@@ -258,7 +276,8 @@ module Sulinecad
           'width' => round(bbox['x1'] - bbox['x0']),
           'height' => round(bbox['y1'] - bbox['y0']),
           'area' => round(LoopFinder.signed_area(points).abs),
-          'handles' => handles_for_face(points, segments)
+          'handles' => handles_for_face(points, segments),
+          'layers' => layers_for_face(points, segments)
         }
       end
 
@@ -296,6 +315,37 @@ module Sulinecad
 
       def segment_contains?(seg, p, q)
         on_segment?(seg, p) && on_segment?(seg, q)
+      end
+
+      # 这个面的边界落在哪些图层上，用来做图层语义分类。
+      def layers_for_face(points, segments)
+        layers = []
+        points.each_with_index do |point, i|
+          other = points[(i + 1) % points.length]
+          next if same_point?(point, other)
+
+          segments.each do |seg|
+            next if seg[:layer].nil?
+
+            layers << seg[:layer] if segment_contains?(seg, point, other)
+          end
+        end
+        layers.compact.uniq.sort
+      end
+
+      # 图层名 → 语义角色；没有可识别图层时返回 nil，交回几何判断。
+      def layer_role(layers)
+        Array(layers).each do |layer|
+          LAYER_ROLES.each do |role, pattern|
+            return role if layer.to_s.match?(pattern)
+          end
+        end
+        nil
+      end
+
+      # 纯标注图层：参与理解，但不参与闭合面 / 板件拓扑。
+      def annotation_layer?(layer)
+        %w[swing hardware frame].include?(layer_role([layer]))
       end
 
       def on_segment?(seg, point)
@@ -378,7 +428,9 @@ module Sulinecad
           'width' => width, 'height' => height,
           'thickness' => thin,
           'depth' => depth_option(options),
+          'layer_role' => layer_role(face['layers']),
           'handles' => face['handles'],
+          'layers' => face['layers'],
           'face' => face['index']
         }
       end
@@ -403,18 +455,26 @@ module Sulinecad
 
       # ---- FacadeAnalyzer / OpeningAnalyzer ----------------------------
 
-      # 大面分两类：位于层板堆叠范围内的是开放空间，其余是正面区域。
-      # 正面区域到底是门扇还是封板，需要门板材质/规则确认，这里只标候选。
+      # 大面分三类：图层直接标明门板的是门扇；位于层板堆叠范围内的是开放空间；
+      # 其余是正面区域。没有图层时，正面区域到底是门扇还是封板仍需门板规则确认。
       def classify_large(large, boards)
         shelves = boards.select { |board| board['kind'] == 'shelf' }
         lowest_shelf = shelves.map { |board| board['y0'] }.min
         facades = []
         openings = []
         large.each do |face|
+          role = layer_role(face['layers'])
+          if %w[door swing].include?(role)
+            facades << region_entry(face, 'facade').merge('role' => 'door', 'certain' => true)
+            next
+          end
+          # 背板 / 五金 / 范围框不是正立面构件，不参与正面 / 开放空间分类。
+          next if %w[back hardware frame].include?(role)
+
           if open_space?(face, shelves, lowest_shelf)
             openings << region_entry(face, 'open')
           else
-            facades << region_entry(face, 'facade')
+            facades << region_entry(face, 'facade').merge('role' => 'facade', 'certain' => false)
           end
         end
         [facades, openings]
@@ -552,6 +612,7 @@ module Sulinecad
           'tops' => boards.count { |board| board['kind'] == 'top' },
           'side_parts' => boards.count { |board| %w[left_side right_side].include?(board['kind']) },
           'facades' => facades.length,
+          'doors' => facades.count { |facade| facade['role'] == 'door' },
           'openings' => openings.length,
           'assemblies' => assemblies.length,
           'joints' => assemblies.sum { |assembly| Array(assembly['joints']).length }
@@ -561,6 +622,8 @@ module Sulinecad
       def uncertainties(boards, facades, options)
         items = []
         facades.each do |facade|
+          next if facade['certain']
+
           items << {
             'kind' => 'facade',
             'face' => facade['face'],

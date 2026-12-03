@@ -214,6 +214,56 @@ module StructuralAnalyzerTest
     assert(positions == [800.0, 1400.0], "侧板拼接位置错误：#{positions.inspect}")
     results << 'PASS split-side'
 
+    # 16) 图层直接标明门板：不再把门当「待确认」的正面区域
+    door = [
+      { handle: '1', layer: 'afu-门板', x1: 0.0, y1: 0.0, x2: 760.0, y2: 0.0 },
+      { handle: '2', layer: 'afu-门板', x1: 760.0, y1: 0.0, x2: 760.0, y2: 397.0 },
+      { handle: '3', layer: 'afu-门板', x1: 760.0, y1: 397.0, x2: 0.0, y2: 397.0 },
+      { handle: '4', layer: 'afu-门板', x1: 0.0, y1: 397.0, x2: 0.0, y2: 0.0 }
+    ]
+    door_report = Sulinecad::StructuralAnalyzer.analyze(door, depth_mm: 600)
+    assert(door_report['counts']['doors'] == 1, "门板图层应识别 1 扇门：#{door_report['counts'].inspect}")
+    door_face = door_report['facades'].first
+    assert(door_face['role'] == 'door', "门扇角色错误：#{door_face.inspect}")
+    assert(door_face['certain'] == true, '图层确认的门扇不应再标歧义')
+    assert(door_report['uncertainties'].none? { |u| u['kind'] == 'facade' },
+           '门扇不应产生 facade 歧义')
+    results << 'PASS door-layer'
+
+    # 17) 没有图层时仍是待确认的正面区域
+    plain = door.map { |seg| seg.merge(layer: nil) }
+    plain_report = Sulinecad::StructuralAnalyzer.analyze(plain, depth_mm: 600)
+    assert(plain_report['counts']['doors'].zero?, '无图层不应直接判为门')
+    assert(plain_report['facades'].first['certain'] == false, '无图层正面区域应为待确认')
+    assert(plain_report['uncertainties'].any? { |u| u['kind'] == 'facade' },
+           '无图层正面区域应产生 facade 歧义')
+    results << 'PASS facade-uncertain'
+
+    # 18) 板件图层的窄板带 layer_role
+    panel = [
+      { handle: '1', layer: 'afu-板件', x1: 0.0, y1: 0.0, x2: 500.0, y2: 0.0 },
+      { handle: '2', layer: 'afu-板件', x1: 500.0, y1: 0.0, x2: 500.0, y2: 18.0 },
+      { handle: '3', layer: 'afu-板件', x1: 500.0, y1: 18.0, x2: 0.0, y2: 18.0 },
+      { handle: '4', layer: 'afu-板件', x1: 0.0, y1: 18.0, x2: 0.0, y2: 0.0 }
+    ]
+    panel_report = Sulinecad::StructuralAnalyzer.analyze(panel, depth_mm: 600)
+    assert(panel_report['counts']['boards'] == 1, '板件图层窄带应识别为 1 块板')
+    assert(panel_report['boards'].first['layer_role'] == 'panel',
+           "板件图层角色错误：#{panel_report['boards'].first.inspect}")
+    results << 'PASS board-layer'
+
+    # 19) 开门线是标注：不参与拓扑，门扇不会被切成三角形
+    door_with_swing = door + [
+      { handle: '5', layer: 'afu-开门线', x1: 380.0, y1: 0.0, x2: 0.0, y2: 397.0 },
+      { handle: '6', layer: 'afu-开门线', x1: 380.0, y1: 0.0, x2: 760.0, y2: 397.0 }
+    ]
+    swing_report = Sulinecad::StructuralAnalyzer.analyze(door_with_swing, depth_mm: 600)
+    assert(swing_report['input']['annotations'] == 2, '应识别 2 条开门线标注')
+    assert(swing_report['normalized']['faces'] == 1,
+           "开门线不应切分门扇：faces=#{swing_report['normalized']['faces']}")
+    assert(swing_report['counts']['doors'] == 1, '门扇应仍是 1 扇')
+    results << 'PASS swing-annotation'
+
     results.join(' | ')
   end
 

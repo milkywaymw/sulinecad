@@ -104,7 +104,8 @@ module Sulinecad
       lines << "板件 #{counts['boards']}（层板 #{counts['shelves']} / 顶板 #{counts['tops']} / " \
                "侧板分段 #{counts['side_parts']}）"
       lines << "拼接 #{counts['assemblies']} 处 / 缝 #{counts['joints']} 条；" \
-               "正面 #{counts['facades']}  开放 #{counts['openings']}  歧义 #{Array(@report['uncertainties']).length}"
+               "正面 #{counts['facades']}（门扇 #{counts['doors'].to_i}）  开放 #{counts['openings']}  " \
+               "歧义 #{Array(@report['uncertainties']).length}"
       Array(@report['boards']).first(10).each do |board|
         lines << format('  %-3s %-9s %7.1f × %-7.1f', board['id'], board['kind'],
                         board['width'], board['height'])
@@ -139,8 +140,11 @@ module Sulinecad
         end
 
         mm = Sulinecad::MM_PER_INCH
-        segments_mm = segments.map do |a, b|
-          [[a[0] * mm, a[1] * mm], [b[0] * mm, b[1] * mm]]
+        layers = source[:layers] || []
+        segments_mm = segments.each_with_index.map do |(a, b), index|
+          { x1: a[0] * mm, y1: a[1] * mm,
+            x2: b[0] * mm, y2: b[1] * mm,
+            layer: layers[index] }
         end
         report = StructuralAnalyzer.analyze(segments_mm)
         xs = segments.flat_map { |a, b| [a[0], b[0]] }
